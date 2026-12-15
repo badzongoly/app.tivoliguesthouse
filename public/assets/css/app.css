@@ -36,3 +36,104 @@
     .app-page .app-account .app-account-name { display: block; max-width: clamp(42px, 17vw, 92px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .app-page .app-account .app-account-name small { display: none; }
 }
+
+/* Align workspace filters independently of the spacing used by editing forms. */
+#workspace-main :is(form[method="get"], .stock-count-filters) :is(input:not([type="hidden"]), select, button, a) {
+    min-height: 2.75rem;
+    max-width: 100%;
+    padding-block: .5rem;
+    line-height: 1.3;
+}
+#workspace-main :is(form[method="get"], .stock-count-filters) :is(button, a) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+}
+#workspace-main :is(form[method="get"], .stock-count-filters) label:not(.form-label) {
+    min-width: 0;
+    margin: 0;
+}
+#workspace-main :is(form[method="get"], .stock-count-filters) label:not([hidden]):has(> input, > select) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .25rem;
+}
+#workspace-main form[method="get"] label > :is(input, select) {
+    min-width: 0;
+    margin: 0;
+}
+#workspace-main form[method="get"]:is(.finance-inline, .cc-row, .payroll-row, .stay-form, .oe-filters, .expense-filters, .audit-filters),
+#workspace-main .stock-issues form[method="get"],
+#workspace-main .stock-count-filters {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: .75rem;
+}
+#workspace-main form.finance-day-filter[method="get"] {
+    flex-wrap: nowrap;
+    gap: .5rem;
+}
+#workspace-main form[method="get"] > :is(.stay-grid, .expense-grid, .grid) {
+    display: contents;
+}
+#workspace-main form[method="get"] > :is(.stay-actions, .si-actions, p:has(button)) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .6rem;
+    max-width: 100%;
+    margin: 0;
+}
+#workspace-main :is(.audit-filters, .expense-filters) :is(.grid, .expense-grid) > div {
+    display: grid;
+    gap: .25rem;
+    flex: 1 1 9rem;
+    min-width: 0;
+}
+#workspace-main .stock-count-filters label,
+#workspace-main .stock-issues form[method="get"] label {
+    flex: 1 1 16rem;
+}
+#workspace-main form.finance-inline[method="get"] > small {
+    flex-basis: 100%;
+}
+#workspace-main form[method="get"] label[hidden] {
+    display: none;
+}
+@media (max-width: 600px) {
+    #workspace-main form[method="get"]:is(.oe-filters, .cc-row, .stay-form, .payroll-row:has([name="start"]), .finance-inline:has([name="start"])) {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, max(9rem, 40%)), 1fr));
+    }
+    #workspace-main form[method="get"] > :is(.stay-actions, .si-actions, small, button:last-child, a:not(.oe-button)),
+    #workspace-main form[method="get"] > label:has([name="direction"]) {
+        grid-column: 1 / -1;
+        justify-self: stretch;
+    }
+    #workspace-main form.stay-form[method="get"] .stay-actions > * {
+        flex: 1 1 auto;
+    }
+}
+@media (max-width: 430px) {
+    #workspace-main form.stay-form[method="get"] .stay-actions > button {
+        flex-basis: 100%;
+    }
+}
+@media (min-width: 768px) {
+    #workspace-main form[method="get"] .row > .col-md-1.d-grid {
+        width: auto;
+    }
+    #workspace-main form[method="get"] .row > .col-md-3 {
+        flex: 1 1 9rem;
+    }
+}
+@media (min-width: 992px) {
+    #workspace-main form[method="get"] .row > .col-lg-2.d-grid {
+        width: auto;
+    }
+    #workspace-main form[method="get"] .row > .col-lg-4 {
+        flex: 1 1 10rem;
+    }
+}

@@ -9,8 +9,10 @@ $stockCountPurpose=$values['purpose']??'Weekly Stock Count';
 <?php if(($_GET['reuse']??null)==='weekly'):?><?php sc_link('Choose Items',['page'=>'new']);?><?php else:?><?php sc_link('Use Last Weekly Item List',['page'=>'new','reuse'=>'weekly']);?><?php endif?>
 </div><?php endif?>
 <form method="post" data-count-picker><?php sc_fields('start',['guided'=>'1']);?>
+<div class="stock-count-filters">
 <label>Find Items<input type="search" data-count-search placeholder="Search by item name" autocomplete="off"></label>
 <div class="sc-row"><button type="button" class="secondary" data-count-select>Select Shown</button><button type="button" class="secondary" data-count-clear>Clear Selection</button></div>
+</div>
 <p data-count-summary role="status" aria-live="polite">Select 1–50 items to count.</p>
 <fieldset class="sc-picker-list"><legend>Items To Count</legend>
 <?php foreach($options as $stockCountItem):?><label class="sc-check sc-picker-item" data-count-item><input type="checkbox" name="items[]" value="<?=(int)$stockCountItem['id']?>" <?=in_array((string)$stockCountItem['id'],$stockCountSelected,true)?'checked':''?>><span><?=access_h($stockCountItem['name'])?><?=$stockCountItem['active']?'':' · Inactive'?></span></label><?php endforeach?>
