@@ -28,7 +28,7 @@ if(!empty($view['extras'])){
     <form class="extras-catalogue-filters" method="get" action="<?=access_h(stay_url())?>#extras-catalogue">
         <input type="hidden" name="section" value="extras">
         <input type="hidden" name="tab" value="catalogue">
-        <label>Search Items<input type="search" name="q" maxlength="120" value="<?=access_h($catalogueQuery['q'])?>"></label>
+        <label>Search Items<input type="search" name="q" enterkeyhint="search" placeholder="Item name" maxlength="120" value="<?=access_h($catalogueQuery['q'])?>"></label>
         <label>Category<select name="category">
             <option value="">All Categories</option>
             <?php foreach($catalogue['categories'] as $category):?>
@@ -48,9 +48,10 @@ if(!empty($view['extras'])){
         <div class="stay-actions"><button class="button" type="submit">Apply Filters</button>
         <a href="<?=$url($catalogueBase)?>#extras-catalogue">Reset</a></div>
     </form>
-    <p><?=count($catalogue['items'])?> of <?=$catalogue['count']?> <?= $catalogue['count']===1?'item':'items'?></p>
+    <?php $catalogueOffset=($catalogue['page']-1)*ExtrasCatalogue::PAGE_SIZE; ?>
+    <p id="catalogue-results" tabindex="-1"><?php if($catalogue['count']):?>Showing <?=$catalogueOffset+1?>–<?=$catalogueOffset+count($catalogue['items'])?> of <?=$catalogue['count']?><?php else:?>0<?php endif?> <?= $catalogue['count']===1?'item':'items'?></p>
     <?php if(!$catalogue['items']):?>
-    <p>No items match these filters.</p>
+    <p>No items match these filters. <a href="<?=$url($catalogueBase)?>#extras-catalogue">Clear filters</a></p>
     <?php else:?>
     <table class="extras-catalogue-table" role="table" aria-label="Extras Catalogue">
         <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Item</th><th scope="col" role="columnheader">Category</th><th scope="col" role="columnheader">Price</th><th scope="col" role="columnheader">Available</th><th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader">Details</th></tr></thead>
@@ -59,8 +60,8 @@ if(!empty($view['extras'])){
         <tr role="row" data-extra-id="<?=$id?>">
             <th class="catalogue-name" scope="row" role="rowheader"><?=access_h($x['name'])?></th>
             <td class="catalogue-category" role="cell"><?=access_h($x['category'])?></td>
-            <td class="catalogue-price" role="cell"><?=stay_decimal($x['price'])?></td>
-            <td class="catalogue-available" role="cell"><?=$x['tracked']?access_h($x['available_qty']):'—'?></td>
+            <td class="catalogue-price" role="cell"><span class="catalogue-mobile-label" aria-hidden="true">Unit price </span><?=stay_decimal($x['price'])?></td>
+            <td class="catalogue-available" role="cell"><?php if($x['tracked']):?><span class="catalogue-mobile-label" aria-hidden="true">Available </span><?php endif?><?=$x['tracked']?access_h($x['available_qty']):'Not tracked'?></td>
             <td class="catalogue-status" role="cell">
                 <?php if(!$x['active']):?><span class="stay-badge">Inactive</span><?php endif?>
                 <span class="stay-badge"><?=access_h($x['stock_label'])?></span>
@@ -92,9 +93,9 @@ if(!empty($view['extras'])){
     <?php endif?>
     <?php if($catalogue['pages']>1):?>
     <nav class="stay-actions" aria-label="Catalogue Pages">
-        <?php if($catalogue['page']>1):?><a href="<?=$url(array_replace($catalogueList,['catalogue_page'=>$catalogue['page']-1]))?>#extras-catalogue">Previous</a><?php endif?>
+        <?php if($catalogue['page']>1):?><a href="<?=$url(array_replace($catalogueList,['catalogue_page'=>$catalogue['page']-1]))?>#catalogue-results">Previous</a><?php endif?>
         <span>Page <?=$catalogue['page']?> of <?=$catalogue['pages']?></span>
-        <?php if($catalogue['page']<$catalogue['pages']):?><a href="<?=$url(array_replace($catalogueList,['catalogue_page'=>$catalogue['page']+1]))?>#extras-catalogue">Next</a><?php endif?>
+        <?php if($catalogue['page']<$catalogue['pages']):?><a href="<?=$url(array_replace($catalogueList,['catalogue_page'=>$catalogue['page']+1]))?>#catalogue-results">Next</a><?php endif?>
     </nav>
     <?php endif?>
 </div>

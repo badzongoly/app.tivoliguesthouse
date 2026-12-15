@@ -3,3 +3,41 @@
 .auth-page input::placeholder{color:#6d796b}.auth-workspace-footer{color:#65715f;font-size:11px}.auth-form-note p span{color:#697660;font-size:11px}.auth-description{font-size:14px}.auth-page label{font-size:13px}.auth-page input:not([type=checkbox]):not([type=hidden]){font-size:14px}.auth-input-wrap input::placeholder,.auth-password input::placeholder{font-size:13px}.auth-story-footer{font-size:11px}@media(max-width:400px){.auth-workspace-footer{font-size:10px}.auth-story-footer{font-size:10px}}
 /* Tivoli brick-cladding concept: keep the complete facade visible on desktop. */
 .auth-property-art{flex:0 0 auto;margin-top:auto;padding-top:32px;padding-bottom:8px;max-width:560px;min-height:0;display:block}.auth-property-art img{display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;border-radius:16px;border:1px solid #d4b88170;box-shadow:0 18px 40px #071e2340}.auth-story-footer{margin-top:24px}@media(max-width:760px){.auth-property-art{display:none}.auth-story{background-image:linear-gradient(90deg,#183e34f5 5%,#183e34d9 55%,#183e3499),url('../images/tivoli-front-view.png');background-size:cover;background-position:center 48%}.auth-story:before{display:none}}
+
+.auth-page .auth-label-row {
+    align-items: center;
+    gap: .5rem;
+    flex-wrap: wrap;
+}
+.auth-page .auth-label-row label { margin-bottom: 0; }
+.auth-page .auth-label-row a,
+.auth-page .auth-back-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: .875rem;
+    text-decoration: underline;
+    text-underline-offset: .2em;
+}
+.auth-page input:not([type=checkbox]):not([type=hidden]) { font-size: 1rem; }
+.auth-page .auth-form label, .auth-page .auth-form button { font-size: .9375rem; }
+.auth-page .auth-form button.secondary { min-height: 44px; font-size: .875rem; }
+.auth-page .auth-form small { display: block; margin-top: .4rem; line-height: 1.5; }
+.auth-page .auth-description, .auth-page .auth-form-note p,
+.auth-page .auth-form-note p span { color: var(--sneat-subtle, #53627a); }
+.auth-page .auth-form-note { border-radius: .65rem; padding: 1rem; }
+.auth-page .auth-form-note p, .auth-page .auth-form-note p span { font-size: .8125rem; line-height: 1.5; }
+.auth-page .auth-form-area, .auth-page .auth-workspace-header { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px), (max-height: 720px) {
+    .auth-page .auth-form-area { padding: 1.5rem 0; }
+    .auth-page .auth-form { margin-top: 1.25rem; }
+    .auth-page .auth-form h1, .auth-page h1 { margin-bottom: .5rem; }
+    .auth-page .auth-submit { margin-top: 1.25rem; }
+    .auth-page .auth-form-note { margin-top: 1rem; }
+}
+@media (max-width: 400px) {
+    .auth-page .auth-story { padding: .875rem 1.25rem; }
+    .auth-page .auth-workspace { padding: 1.125rem 1.25rem; min-height: calc(100svh - 76px); }
+    .auth-page .auth-form button.secondary { padding-inline: .625rem; }
+    .auth-page .auth-form-area { padding: 1rem 0; }
+}

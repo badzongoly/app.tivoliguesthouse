@@ -1,5 +1,5 @@
 <?php use Tivoli\Domain\Stay\StayRules as R;require dirname(__DIR__).'/layouts/start.php';?>
-<link rel="stylesheet" href="<?=access_h(access_url('assets/css/receipt-corrections.css'))?>"><script src="<?=access_h(workspace_asset_url('assets/js/guest-charge-corrections.js'))?>" defer></script>
+<link rel="stylesheet" href="<?=access_h(workspace_asset_url('assets/css/receipt-corrections.css'))?>"><script src="<?=access_h(workspace_asset_url('assets/js/guest-charge-corrections.js'))?>" defer></script>
 <div class="corrections"><header><p class="eyebrow">MONEY &amp; REVIEW</p><h1>Finance &amp; Cash</h1></header><?php require __DIR__.'/navigation.php';?>
 <?php require __DIR__.'/correction-sources.php';?>
 <nav class="app-section-nav workspace-tab-strip" aria-label="Guest Charge Correction Views"><?php foreach(['requests'=>$owner?'All Requests':'My Requests']+($owner?['review'=>'Owner Review']:[])+['log'=>'Corrections Log'] as $key=>$label):?><a href="<?=access_h(gc_url(['page'=>$key]))?>" <?=$page===$key&&!$id&&!$bookingId?'aria-current="page"':''?>><?=access_h($label)?></a><?php endforeach?></nav>

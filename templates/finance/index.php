@@ -50,7 +50,22 @@ $layoutTitle='Finance & Cash Control';require dirname(__DIR__).'/layouts/start.p
 <section class="card"><h2>Finance Events</h2><p>Append-only actions, original snapshots, approvals, payments and reopening history. Denied attempts remain in the System Audit Trail.</p><div class="finance-scroll"><table><thead><tr><th>Event</th><th>Actor / Time</th><th>Source</th><th>Amount / Effective Date</th></tr></thead><tbody><?php foreach(array_reverse($events) as $e):?><tr><td>#<?=(int)$e['id']?> · <?=access_h(ucwords(str_replace('_',' ',$e['kind'])))?></td><td><?=access_h($e['actor_name'])?><br><?=access_h(display_date($e['created_at']))?></td><td><?=access_h($e['target_type'].' #'.$e['target_id'])?></td><td><?=access_h(fm($e['amount_minor']))?> · <?=access_h(display_date($e['effective_date']))?><details><summary>Show Details</summary><pre><?=access_h(json_encode($e['data'],JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE))?></pre></details></td></tr><?php endforeach?></tbody></table></div></section>
 <?php endif?>
 <?php if($form):$forms=['deposit_record','deposit_confirm','provider_request','income_record','income_complete','payroll_request','request_review','pay_cost','day_close','day_reopen','period_lock','period_reopen','review_action'];if(in_array($form,$forms,true)&&($admin||in_array($form,['deposit_record','provider_request','income_record','income_complete'],true))&&($form!=='payroll_request'||$salary)):?>
-<section class="card" id="finance-action" tabindex="-1"><h2><?=access_h(match($form){'income_record'=>'Record Activity Payment','income_complete'=>'Mark Service Delivered','pay_cost'=>'Record Completed Payment',default=>ucwords(str_replace('_',' ',$form))})?></h2><form method="post" enctype="multipart/form-data" data-confirm="Confirm this finance action? Check the amount, source and transaction evidence before continuing."><?php ff($form,['id'=>(string)$id,'type'=>$type]);?>
+<?php $actionLabel=match($form){
+    'deposit_record'=>'Record Deposit',
+    'deposit_confirm'=>'Confirm Deposit',
+    'provider_request'=>'Submit Provider Request',
+    'income_record'=>'Record Activity Payment',
+    'income_complete'=>'Mark Service Delivered',
+    'payroll_request'=>'Submit Payroll Request',
+    'request_review'=>'Save Review Decision',
+    'pay_cost'=>'Record Completed Payment',
+    'day_close'=>'Close Day',
+    'day_reopen'=>'Reopen Day',
+    'period_lock'=>'Lock Period',
+    'period_reopen'=>'Reopen Period',
+    'review_action'=>'Save Follow-Up Action',
+};?>
+<section class="card" id="finance-action" tabindex="-1"><h2><?=access_h($actionLabel)?></h2><form method="post" enctype="multipart/form-data" data-confirm="Confirm this finance action? Check the amount, source and transaction evidence before continuing."><?php ff($form,['id'=>(string)$id,'type'=>$type]);?>
 <?php $selected=null;foreach($events as $event)if((int)$event['id']===$id)$selected=$event;
 if($selected&&in_array($form,['deposit_confirm','request_review','pay_cost'],true)&&($form!=='pay_cost'||$type==='request')):?>
 <div class="finance-source"><h3>Review Source #<?=(int)$selected['id']?></h3><p><?=access_h(ucwords(str_replace('_',' ',$selected['kind'])).' · '.$selected['actor_name'].' · '.display_date($selected['effective_date']))?></p><dl><dt>Original Amount</dt><dd><?=access_h(fm($selected['amount_minor']))?></dd>
@@ -74,21 +89,7 @@ break;case 'review_action':fi('Action','comment');fi('Action Owner','owner');fi(
 <?php fi('Original activity date','original_activity_date','','date',false);fi('Late posting reason','late_reason','','text',false);?>
 </details>
 <?php endif?>
-</div><div class="finance-buttons"><button type="submit"><?=access_h(match($form){
-    'deposit_record'=>'Record Deposit',
-    'deposit_confirm'=>'Confirm Deposit',
-    'provider_request'=>'Submit Provider Request',
-    'income_record'=>'Record Activity Payment',
-    'income_complete'=>'Mark Service Delivered',
-    'payroll_request'=>'Submit Payroll Request',
-    'request_review'=>'Save Review Decision',
-    'pay_cost'=>'Record Completed Payment',
-    'day_close'=>'Close Day',
-    'day_reopen'=>'Reopen Day',
-    'period_lock'=>'Lock Period',
-    'period_reopen'=>'Reopen Period',
-    'review_action'=>'Save Follow-Up Action',
-})?></button><a class="button secondary" href="<?=access_h(finance_url(['page'=>$page]+($page==='weekly'?['start'=>$start]:[])))?>">Cancel</a></div></form></section>
+</div><div class="finance-buttons"><button type="submit"><?=access_h($actionLabel)?></button><a class="button secondary" href="<?=access_h(finance_url(['page'=>$page]+($page==='weekly'?['start'=>$start]:[])))?>">Cancel</a></div></form></section>
 <?php endif;endif?>
 <?php if(in_array($page,['daily','profit'],true)):?><section class="card"><h2>Retained Review History</h2><?php foreach(array_reverse($events) as $e):if(!in_array($e['kind'],$page==='daily'?['day_closed','day_reopened']:['period_locked','period_reopened','review_action'],true)||($e['data']['workflow']??'')==='weekly_reconciliation')continue;?><details><summary>#<?=(int)$e['id']?> · <?=access_h(ucwords(str_replace('_',' ',$e['kind'])).' · '.$e['target_id'].' · '.$e['actor_name'].' · '.display_date($e['created_at']))?></summary><pre><?=access_h(json_encode($e['data'],JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE))?></pre></details><?php endforeach?></section><?php endif?>
 <?php endif?></div><?php require dirname(__DIR__).'/layouts/end.php';?>

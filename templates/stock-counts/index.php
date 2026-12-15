@@ -1,7 +1,7 @@
 <?php require dirname(__DIR__).'/layouts/start.php'; ?>
 <link rel="stylesheet" href="<?=access_h(workspace_asset_url('assets/css/stock-counts.css'))?>"><script src="<?=access_h(workspace_asset_url('assets/js/stock-counts.js'))?>" defer></script>
 <div class="stock-counts">
-<header class="app-page-heading-row"><div><p class="app-eyebrow">EXTRAS & STOCK</p><h1>Stock Counts & Variance Review</h1><p>Physical counts, owner decisions and retained stock history.</p></div></header>
+<header class="app-page-heading-row"><div><p class="app-eyebrow">EXTRAS & STOCK</p><h1>Stock Counts & Variance Review</h1></div></header>
 <?php require dirname(__DIR__).'/partials/extras-nav.php'; ?>
 <nav class="app-section-nav workspace-tab-strip" aria-label="Stock Count Actions">
 <?php foreach(['register'=>'Count Register','new'=>'Start Count']+($owner?['owner'=>'Owner Review']:[])+['activity'=>'Activity'] as $nav=>$label):?><a href="<?=access_h(sc_url(['page'=>$nav]))?>#stockcount-action" <?=$page===$nav&&!$id?'aria-current="page"':''?>><?=access_h($label)?></a><?php endforeach?>
@@ -22,9 +22,11 @@
 <?php if(in_array($c['status'],['counting','ready'],true)&&$staff):?>
 <section class="card"><h2>Guided Stock Count</h2>
 <?php $completedCount=count(array_filter($c['lines'],static fn(array $line):bool=>!empty($line['complete'])));?>
-<p><strong><?=$completedCount?> of <?=count($c['lines'])?> items counted.</strong> Enter 0 when there is no saleable stock. A blank quantity means the item still needs to be counted.</p><p>Count saleable stock. Existing reported holds are excluded from the saleable baseline. Keep damaged or expired items secured separately; report them under Non-Sale Issues.</p>
+<p>Enter 0 when there is no saleable stock. A blank quantity means the item still needs to be counted.</p><p>Count saleable stock. Existing reported holds are excluded from the saleable baseline. Keep damaged or expired items secured separately; report them under Non-Sale Issues.</p>
 <?php $selectedItem=$itemId&&isset($c['lines'][$itemId])?$itemId:0;if(!$selectedItem)foreach($c['lines'] as $keyId=>$value)if(empty($value['complete'])){$selectedItem=(int)$keyId;break;}if(!$selectedItem)$selectedItem=(int)array_key_first($c['lines']);?><details><summary>All Selected Items</summary><div class="sc-row"><?php foreach($c['lines'] as $item=>$line)sc_link($line['name'].(!empty($line['complete'])?' · Done':''),['id'=>$id,'item'=>$item]);?></div></details>
-<?php foreach($c['lines'] as $item=>$line):if((int)$item!==$selectedItem)continue;?><article class="sc-line" id="stockcount-step" tabindex="-1"><h3><?=access_h($line['name'])?> · <?=!empty($line['complete'])?'Counted '.access_h(sc_qty($line['qty'])):'Not Finished'?></h3>
+<?php foreach($c['lines'] as $item=>$line):if((int)$item!==$selectedItem)continue;?><article class="sc-line" id="stockcount-step" tabindex="-1">
+<div class="sc-progress"><strong><?=$completedCount?> of <?=count($c['lines'])?> items counted.</strong>
+<progress aria-label="Items counted" max="<?=count($c['lines'])?>" value="<?=$completedCount?>"></progress></div><h3><?=access_h($line['name'])?> · <?=!empty($line['complete'])?'Counted '.access_h(sc_qty($line['qty'])):'Not Finished'?></h3>
 <?php $window=false;foreach(array_reverse($c['history']) as $event)if(($event['data']['extra_id']??null)==$item){$window=$event['kind']==='count_window';break;}?>
 <?php if($window):?><form method="post"><?php sc_fields('finish',$extra+['extra_id'=>(string)$item]);?><p>Counting window started. If stock moves before saving, begin this item again and physically recount it.</p><label>Physical Saleable Quantity *<input type="number" inputmode="decimal" name="qty" min="0" max="9999999999.99" step="0.01" required value="<?=access_h(sc_value('extra_id')===(string)$item?sc_value('qty'):'')?>"></label>
 <?php sc_text('Count Note · Include Separately Held Damaged / Expired Quantities','note');sc_check('confirmed','I counted saleable stock and noted damaged or expired items held separately.');?><div class="sc-row">
@@ -42,8 +44,11 @@ $matchingLines=array_filter($completeLines,static fn(array $line):bool=>
     $line['difference']===0&&$line['available']&&$line['integrity']&&!$line['stale']);
 $attentionLines=array_diff_key($completeLines,$matchingLines);
 $showComparison=static function(array $lines)use($c):void{?>
-<div class="sc-table"><table><thead><tr><th>Item</th><th>Expected At Count (Saleable)</th><th>Counted</th><th>Difference</th><th>Later Movements</th><th>Current Recorded</th><th><?=$c['status']==='approved'?'Current Balance':'After Approval'?></th></tr></thead><tbody>
-<?php foreach($lines as $line):?><tr><th><?=access_h($line['name'])?></th><?php foreach(['expected','qty','difference','later','current','projected'] as $k):?><td><?=$line[$k]===null?'Unavailable':access_h(sc_qty($line[$k]))?></td><?php endforeach?></tr><?php endforeach?></tbody></table></div>
+<div class="sc-table"><table class="app-record-list"><thead><tr><th>Item</th><th>Expected At Count (Saleable)</th><th>Counted</th><th>Difference</th><th>Later Movements</th><th>Current Recorded</th><th><?=$c['status']==='approved'?'Current Balance':'After Approval'?></th></tr></thead><tbody>
+<?php foreach($lines as $line):?><tr><th scope="row"><?=access_h($line['name'])?></th><?php foreach(['expected','qty','difference','later','current','projected'] as $k):?><td data-label="<?=access_h(match($k){
+    'expected'=>'Expected at count (saleable)', 'qty'=>'Counted', 'difference'=>'Difference',
+    'later'=>'Later movements', 'current'=>'Current recorded', 'projected'=>$c['status']==='approved'?'Current balance':'After approval'
+})?>"><?=$line[$k]===null?'Unavailable':access_h(sc_qty($line[$k]))?></td><?php endforeach?></tr><?php endforeach?></tbody></table></div>
 <?php }; ?>
 <?php if($attentionLines):?><h3>Items To Review</h3><?php $showComparison($attentionLines);else:?><p>All counted quantities match the recorded stock.</p><?php endif?>
 <?php if($matchingLines):?><details><summary>Matching Items (<?=count($matchingLines)?>)</summary><?php $showComparison($matchingLines);?></details><?php endif?>
@@ -72,7 +77,11 @@ $showComparison=static function(array $lines)use($c):void{?>
 <?php if($ev['kind']==='count_line'):?><p><?=access_h($c['lines'][$ev['data']['extra_id']]['name'])?> · Physical Quantity <?=isset($ev['data']['line'])?access_h(sc_qty($ev['data']['line']['qty'])):'Saved'?></p><?php if(!empty($ev['data']['line']['note'])):?><p><?=access_h($ev['data']['line']['note'])?></p><?php endif;endif?>
 <?php if(isset($ev['data']['recount_id']))sc_link('Linked Recount #'.$ev['data']['recount_id'],['id'=>$ev['data']['recount_id']]);if(isset($files[(int)$ev['id']])):?><a href="<?=access_h(access_url('finance-evidence.php?kind=stockcount&id='.(int)$ev['id']))?>">Download Private Evidence</a><?php endif?></li><?php endforeach?></ol></section>
 <?php elseif($page==='new'):require __DIR__.'/start.php';?>
-<?php else:?><section class="card"><h2><?=access_h($page==='owner'?'Owner Review Queue':($page==='activity'?'Count History':'Stock Count Register'))?></h2><div class="sc-table"><table><thead><tr><th>Count</th><th>Counter</th><th>Started</th><th>Status</th><th>Action</th></tr></thead><tbody><?php foreach($rows as $row):?><tr><th>#<?=(int)$row['root']['id']?> · <?=access_h($row['root']['data']['purpose'])?></th><td><?=access_h($row['root']['actor_name'])?></td><td><?=access_h(display_date($row['root']['created_at']))?> UTC</td><td><?=access_h(sc_status($row['status']))?></td><td><?php $canResume=(int)$row['root']['actor_id']===$actor&&in_array($row['status'],['counting','ready'],true);
+<?php else:?><section class="card"><h2><?=access_h($page==='owner'?'Owner Review Queue':($page==='activity'?'Count History':'Stock Count Register'))?></h2><div class="sc-table"><table class="app-record-list"><thead><tr><th>Count</th><th>Counter</th><th>Started</th><th>Status</th><th>Action</th></tr></thead><tbody><?php foreach($rows as $row):?><tr><th scope="row">#<?=(int)$row['root']['id']?> · <?=access_h($row['root']['data']['purpose'])?></th>
+<td data-label="Counter"><?=access_h($row['root']['actor_name'])?></td>
+<td data-label="Started"><?=access_h(display_date($row['root']['created_at']))?> UTC</td>
+<td data-label="Status"><span class="sc-badge"><?=access_h(sc_status($row['status']))?></span></td>
+<td class="sc-register-action"><?php $canResume=(int)$row['root']['actor_id']===$actor&&in_array($row['status'],['counting','ready'],true);
 sc_link($canResume?'Resume Count':'Show Details',['id'=>$row['root']['id']],false,$canResume?($row['status']==='ready'?'stockcount-review':'stockcount-step'):'stockcount-action');?></td></tr><?php endforeach?></tbody></table></div><?php if(!$rows):?><p>No counts in this view.</p><?php endif?><?php if($next)sc_link('Older Counts',['before'=>$next,'page'=>$page]);?></section><?php endif;endif?>
 </div></div>
 <?php require dirname(__DIR__).'/layouts/end.php'; ?>

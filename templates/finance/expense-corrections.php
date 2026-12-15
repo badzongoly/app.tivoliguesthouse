@@ -1,5 +1,5 @@
 <?php use Tivoli\Domain\Stay\StayRules as R; require dirname(__DIR__).'/layouts/start.php'; ?>
-<link rel="stylesheet" href="<?=access_h(access_url('assets/css/receipt-corrections.css'))?>"><script src="<?=access_h(workspace_asset_url('assets/js/expense-corrections.js'))?>" defer></script>
+<link rel="stylesheet" href="<?=access_h(workspace_asset_url('assets/css/receipt-corrections.css'))?>"><script src="<?=access_h(workspace_asset_url('assets/js/expense-corrections.js'))?>" defer></script>
 <div class="corrections"><div class="cc-no-print"><header class="app-page-heading-row"><div><p class="app-eyebrow">MONEY & REVIEW</p><h1>Finance & Cash</h1></div></header><?php require __DIR__.'/navigation.php'; ?>
 <?php require __DIR__.'/correction-sources.php';?>
 <h2>Expense Corrections</h2><nav class="app-section-nav workspace-tab-strip" aria-label="Expense Correction Views"><?php foreach(['requests'=>$owner?'All Requests':'My Requests']+($owner?['review'=>'Owner Review']:[])+['log'=>'Corrections Log']+($owner?['period'=>'Period Impact']:[]) as $nav=>$label):?><a href="<?=access_h(ec_url(['page'=>$nav]))?>" <?=$page===$nav&&!$id&&!$expenseId?'aria-current="page"':''?>><?=access_h($label)?></a><?php endforeach?></nav></div>

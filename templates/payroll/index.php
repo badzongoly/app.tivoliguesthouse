@@ -1,5 +1,5 @@
 <?php require dirname(__DIR__).'/layouts/start.php'; ?>
-<link rel="stylesheet" href="<?=access_h(access_url('assets/css/payroll.css'))?>">
+<link rel="stylesheet" href="<?=access_h(workspace_asset_url('assets/css/payroll.css'))?>">
 <script src="<?=access_h(workspace_asset_url('assets/js/payroll.js'))?>" defer></script>
 <div class="payroll"><header class="app-page-heading-row"><div><p class="app-eyebrow">STAFF & HR</p><h1><?=$owner?'Payroll & Staff Payments':'My Payslips'?></h1><p><?=$owner?'Prepare, approve and record completed staff payments.':'Your published monthly statements.'?></p></div></header>
 <?php if($owner):?><nav class="app-section-nav workspace-tab-strip" aria-label="Payroll"><?php foreach(['register'=>'Monthly Payroll','owner'=>'Owner Review','costs'=>'Staff Costs','corrections'=>'Corrections','activity'=>'Activity'] as $nav=>$label):?><a href="<?=access_h(p_url(['page'=>$nav]))?>" <?=$page===$nav&&!$id?'aria-current="page"':''?>><?=access_h($label)?></a><?php endforeach?><a href="<?=access_h(access_url('finance.php?page=payroll'))?>">Legacy Payroll</a><a href="<?=access_h(access_url('finance.php?page=payments'))?>">Payment Log</a></nav><?php endif?>

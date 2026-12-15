@@ -139,7 +139,7 @@ $qs_str = http_build_query($qs);
     .btn-outline-light:hover { background:#f1f5f9; border-color:#94a3b8; }
     .sidebar-toggle{ position:fixed; left:12px; top:12px; z-index:1051; display:none; }
     @media (max-width: 991.98px){ .sidebar-toggle{ display:inline-flex; } }
-    @media (max-width: 575.98px){ .tbl-mobile-hide{ display:none; } }
+
   </style>
 <?php require dirname(__DIR__).'/templates/layouts/head.php'; ?>
 </head>
@@ -149,13 +149,8 @@ $qs_str = http_build_query($qs);
   <div class="content">
     <?php include dirname(__DIR__).'/templates/partials/navtop.php'; ?>
     <main id="workspace-main" tabindex="-1" class="container py-4">
-      <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-        <div>
-          <h3 class="m-0">Stock In</h3>
-          <div class="text-secondary">Add stock for extras and review remaining quantity</div>
-        </div>
-        <a class="btn btn-outline-light" href="extras.php">Back to Extras</a>
-      </div>
+      <h1>Extras &amp; Stock</h1>
+      <?php require dirname(__DIR__).'/templates/partials/extras-nav.php'; ?>
 
       <?php if ($error): ?><div class="alert alert-danger"><?php echo htmlspecialchars($error); ?></div><?php endif; ?>
       <?php if ($notice): ?><div class="alert alert-success"><?php echo htmlspecialchars($notice); ?></div><?php endif; ?>
@@ -202,7 +197,6 @@ $qs_str = http_build_query($qs);
               <div class="card p-3 h-100">
                 <div class="text-secondary">Selected Extra</div>
                 <div class="h6 mb-1"><?php echo $selected_stock ? htmlspecialchars($selected_stock['name']) : 'All extras'; ?></div>
-                <div class="small text-secondary">Filter target</div>
               </div>
             </div>
             <div class="col-12 col-md-4">
@@ -222,8 +216,8 @@ $qs_str = http_build_query($qs);
               <div class="card p-3 h-100">
                 <form method="get" class="row g-2 align-items-end">
                   <div class="col-12 col-md-8">
-                    <label class="form-label">Filter specific extra</label>
-                    <select class="form-select" name="extra_id">
+                    <label class="form-label" for="stock-extra">Filter by Item</label>
+                    <select id="stock-extra" class="form-select" name="extra_id">
                       <option value="0">All extras</option>
                       <?php foreach ($extras as $e): ?>
                         <option value="<?php echo (int)$e['id']; ?>" <?php echo $filter_extra === (int)$e['id'] ? 'selected' : ''; ?>>
@@ -248,15 +242,15 @@ $qs_str = http_build_query($qs);
           <span class="text-secondary small">Newest first</span>
         </div>
         <div class="table-responsive">
-          <table class="table table-striped align-middle">
+          <table class="table table-striped align-middle app-record-list">
             <thead>
               <tr>
-                <th>Date</th>
+                <th>Date (UTC)</th>
                 <th>Extra</th>
-                <th class="tbl-mobile-hide">Type</th>
+                <th>Type</th>
                 <th class="text-end">Qty</th>
-                <th class="text-end tbl-mobile-hide">Unit Cost</th>
-                <th class="tbl-mobile-hide">Note</th>
+                <th class="text-end">Unit Cost</th>
+                <th>Note</th>
                 <th class="text-end">Current Stock</th>
               </tr>
             </thead>
@@ -266,13 +260,13 @@ $qs_str = http_build_query($qs);
               <?php else: ?>
                 <?php foreach ($rows as $r): ?>
                   <tr>
-                    <td><?php echo htmlspecialchars(display_date($r['created_at'])); ?></td>
-                    <td><?php echo htmlspecialchars($r['extra_name']); ?></td>
-                    <td class="tbl-mobile-hide"><?php echo htmlspecialchars($r['movement_type']); ?></td>
-                    <td class="text-end"><?php echo rtrim(rtrim(number_format((float)$r['qty'],2), '0'), '.'); ?></td>
-                    <td class="text-end tbl-mobile-hide"><?php echo $r['unit_cost'] !== null ? '₵'.number_format((float)$r['unit_cost'],2) : '-'; ?></td>
-                    <td class="tbl-mobile-hide"><?php echo htmlspecialchars($r['note'] ?: '-'); ?></td>
-                    <td class="text-end"><?php echo rtrim(rtrim(number_format((float)$r['stock_qty'],2), '0'), '.'); ?></td>
+                    <td data-label="Date (UTC)"><?php echo htmlspecialchars(display_date($r['created_at'])); ?></td>
+                    <td data-label="Item"><?php echo htmlspecialchars($r['extra_name']); ?></td>
+                    <td data-label="Type"><?php echo htmlspecialchars($r['movement_type']); ?></td>
+                    <td data-label="Quantity" class="text-end"><?php echo rtrim(rtrim(number_format((float)$r['qty'],2), '0'), '.'); ?></td>
+                    <td data-label="Unit cost" class="text-end"><?php echo $r['unit_cost'] !== null ? '₵'.number_format((float)$r['unit_cost'],2) : '-'; ?></td>
+                    <td data-label="Note"><?php echo htmlspecialchars($r['note'] ?: '-'); ?></td>
+                    <td data-label="Current stock" class="text-end"><?php echo rtrim(rtrim(number_format((float)$r['stock_qty'],2), '0'), '.'); ?></td>
                   </tr>
                 <?php endforeach; ?>
               <?php endif; ?>

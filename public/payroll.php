@@ -46,7 +46,14 @@ $notice=is_string($_SESSION['payroll_notice']??null)?$_SESSION['payroll_notice']
 function p_url(array $q=[]):string{return access_url('payroll.php'.($q?'?'.http_build_query($q):''));}
 function p_money(int $n):string{return 'GHS '.R::decimal($n);}
 function p_fields(string $action):void{global $key,$case;foreach(['csrf'=>access_csrf(),'operation_key'=>$key,'action'=>$action]+($case?['id'=>(string)$case['root']['id'],'version'=>$case['version']]:[]) as $n=>$v)echo '<input type="hidden" name="'.access_h($n).'" value="'.access_h($v).'">';}
-function p_input(string $label,string $name,string $default='',string $type='text',bool $required=true):void{global $values;echo '<label>'.access_h($label).($required?' *':' (Optional)').'<input name="'.access_h($name).'" type="'.access_h($type).'" value="'.access_h($values[$name]??$default).'"'.($required?' required':'').' maxlength="120"'.($type==='datetime-local'?' step="1"':'').'></label>';}
+function p_input(string $label,string $name,string $default='',string $type='text',bool $required=true):void{
+    global $values;
+    $inputMode=match($name){
+        'base','allowance','overtime','deductions','employer','amount' => ' inputmode="decimal"',
+        default => '',
+    };
+    echo '<label>'.access_h($label).($required?' *':' (Optional)').'<input name="'.access_h($name).'" type="'.access_h($type).'" value="'.access_h($values[$name]??$default).'"'.($required?' required':'').' maxlength="120"'.($type==='datetime-local'?' step="1"':'').$inputMode.'></label>';
+}
 function p_text(string $label,string $name,bool $required=false,bool $conditional=false):void{global $values;echo '<label>'.access_h($label).($conditional?' (Required For Nonzero Adjustments)':($required?' *':' (Optional)')).'<textarea name="'.access_h($name).'" maxlength="2000" rows="3"'.($required?' required':'').'>'.access_h($values[$name]??'').'</textarea></label>';}
 function p_check(string $name,string $label):void{echo '<label class="payroll-check"><input type="checkbox" name="'.access_h($name).'" value="1" required> '.access_h($label).'</label>';}
 function p_link(string $label,array $q):void{echo '<a class="payroll-button" href="'.access_h(p_url($q)).'#payroll-action">'.access_h($label).'</a>';}

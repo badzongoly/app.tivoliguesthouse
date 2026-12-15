@@ -1,5 +1,5 @@
 <?php require dirname(__DIR__,2).'/layouts/start.php'; ?>
-<link rel="stylesheet" href="<?=access_h(access_url('assets/css/receipt-corrections.css'))?>"><script src="<?=access_h(workspace_asset_url('assets/js/receipt-corrections.js'))?>" defer></script>
+<link rel="stylesheet" href="<?=access_h(workspace_asset_url('assets/css/receipt-corrections.css'))?>"><script src="<?=access_h(workspace_asset_url('assets/js/receipt-corrections.js'))?>" defer></script>
 <div class="corrections"><div class="cc-no-print"><header class="app-page-heading-row"><div><p class="app-eyebrow">MONEY & REVIEW</p><h1>Finance & Cash</h1></div></header>
 <?php require dirname(__DIR__).'/navigation.php'; ?>
 <?php require dirname(__DIR__).'/correction-sources.php';?><nav class="app-section-nav workspace-tab-strip" aria-label="Financial Corrections"><?php foreach(['requests'=>$owner?'All Requests':'My Requests']+($owner?['review'=>'Owner Review']:[])+['log'=>'Corrections Log']+($owner?['period'=>'Period Impact']:[]) as $nav=>$label):?><a href="<?=access_h(cc_url(['page'=>$nav]))?>" <?=$page===$nav&&!$id&&!$paymentId?'aria-current="page"':''?>><?=access_h($label)?></a><?php endforeach?></nav></div>

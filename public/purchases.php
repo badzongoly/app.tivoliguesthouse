@@ -33,7 +33,15 @@ $notice=is_string($_SESSION['purchase_notice']??null)?$_SESSION['purchase_notice
 function pur_url(array $q=[]):string{return access_url('purchases.php'.($q?'?'.http_build_query($q):''));}
 function pur_fields(string $action,array $extra=[]):void{global $key;foreach(['csrf'=>access_csrf(),'operation_key'=>$key,'action'=>$action]+$extra as $n=>$v)echo '<input type="hidden" name="'.access_h($n).'" value="'.access_h($v).'">';}
 function pur_value(string $name,string $default=''):string{global $values;return $values[$name]??$default;}
-function pur_input(string $label,string $name,string $value='',string $type='text',bool $required=true):void{echo '<label>'.access_h($label).($required?' *':' (Optional)').'<input name="'.access_h($name).'" type="'.access_h($type).'" value="'.access_h(pur_value($name,$value)).'" maxlength="2000"'.($type==='datetime-local'?' step="1"':'').($required?' required':'').'></label>';}
+function pur_input(string $label,string $name,string $value='',string $type='text',bool $required=true):void{
+    $inputMode=match($name){
+        'actual_cost','amount','estimate','limit','qty' => ' inputmode="decimal"',
+        'phone' => ' inputmode="tel"',
+        default => '',
+    };
+    $hint=$required?' *':($name==='reference'?' (Required For MoMo)':' (Optional)');
+    echo '<label>'.access_h($label).$hint.'<input name="'.access_h($name).'" type="'.access_h($type).'" value="'.access_h(pur_value($name,$value)).'" maxlength="2000"'.($type==='datetime-local'?' step="1"':'').($required?' required':'').$inputMode.'></label>';
+}
 function pur_text(string $label,string $name,string $value='',bool $required=false):void{echo '<label>'.access_h($label).($required?' *':' (Optional)').'<textarea name="'.access_h($name).'" maxlength="2000" rows="3"'.($required?' required':'').'>'.access_h(pur_value($name,$value)).'</textarea></label>';}
 function pur_select(string $label,string $name,array $choices,string $value='',bool $required=true):void{echo '<label>'.access_h($label).($required?' *':'').'<select name="'.access_h($name).'"'.($required?' required':'').'>';foreach($choices as $id=>$text)echo '<option value="'.access_h($id).'"'.(pur_value($name,$value)===(string)$id?' selected':'').'>'.access_h($text).'</option>';echo '</select></label>';}
 function pur_check(string $name,string $label):void{echo '<label class="pu-check"><input type="checkbox" name="'.access_h($name).'" value="1" required'.(pur_value($name)==='1'?' checked':'').'> <span>'.access_h($label).'</span></label>';}

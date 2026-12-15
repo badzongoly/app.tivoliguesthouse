@@ -1,1 +1,36 @@
 .access-workspace [hidden]{display:none!important}.access-workspace .app-section-nav a[aria-current=page]{background:var(--app-green);color:#fff}.access-workspace .access-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:16px}.access-workspace .access-action{padding:14px 0;border-top:1px solid var(--app-line)}.access-workspace .access-action form{padding-top:12px}.access-workspace summary,.access-workspace td{overflow-wrap:anywhere}.access-workspace .access-record>p{overflow-wrap:anywhere}.access-workspace .checks label{align-items:flex-start;overflow-wrap:anywhere}.access-workspace .checks input[type=checkbox]{flex-shrink:0;margin-top:4px}.access-workspace [data-access-panel]>h2:focus{outline:2px solid var(--app-line);outline-offset:4px}
+
+/* Keep the task, selection and effect preview together on long permission lists. */
+.access-workspace details > summary {
+    min-height: 44px;
+    padding: .65rem 0;
+    line-height: 1.5;
+}
+.access-workspace .access-record.card,
+.access-workspace [data-access-panel] > details.card { padding-block: .5rem; }
+.access-workspace .checks label:has(input[type=checkbox]) {
+    margin: .25rem 0;
+    padding: .65rem;
+    min-height: 44px;
+    border-radius: .5rem;
+    font-size: .9rem;
+    line-height: 1.5;
+    cursor: pointer;
+}
+.access-workspace .checks label:has(input:checked) { background: var(--app-paper); }
+.access-workspace .checks input[type=checkbox] {
+    width: 1.15rem;
+    height: 1.15rem;
+    margin: .1rem 0 0;
+    accent-color: var(--app-green);
+}
+.access-workspace [data-permission-changes] {
+    overflow-wrap: anywhere;
+    border-inline-start: .25rem solid var(--app-green);
+    padding: .75rem 1rem;
+    background: var(--app-paper);
+}
+.access-workspace .access-actions > * { min-height: 44px; }
+@media (max-width: 480px) {
+    .access-workspace .access-actions > * { flex: 1 1 auto; }
+}

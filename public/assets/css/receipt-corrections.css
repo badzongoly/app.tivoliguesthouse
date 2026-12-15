@@ -4,3 +4,26 @@
 
 /* Long supplier/guest identifiers must fit narrow correction views. */
 .corrections h1,.corrections h2,.corrections h3,.corrections summary{overflow-wrap:anywhere}
+
+.corrections :is(.cc-totals, input[inputmode=decimal], td) { font-variant-numeric: tabular-nums; }
+.corrections :is(form, label, .cc-grid) { min-width: 0; }
+.corrections :is([data-cc-preview], [data-pc-preview], [data-ec-preview], [data-gc-preview]):not(:empty) {
+    padding: .9rem;
+    margin: .25rem 0;
+    border-left: .25rem solid var(--app-green);
+    background: var(--app-paper);
+    border-radius: .4rem;
+    line-height: 1.65;
+    font-variant-numeric: tabular-nums;
+}
+@media screen and (max-width: 480px) {
+    .corrections .cc-totals { gap: .5rem; }
+    .corrections .cc-totals > div { padding: .75rem; }
+    .corrections .cc-totals dd { margin-bottom: 0; }
+    .corrections form[method=post] .cc-row > :is(button, .button) {
+        flex: 1 1 auto;
+        max-width: 100%;
+        text-align: center;
+        white-space: normal;
+    }
+}

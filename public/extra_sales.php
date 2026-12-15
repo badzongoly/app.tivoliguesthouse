@@ -119,7 +119,12 @@ $qs_str = http_build_query($qs);
     .sidebar-toggle{ position:fixed; left:12px; top:12px; z-index:1051; display:none; }
     @media (max-width: 991.98px){ .sidebar-toggle{ display:inline-flex; } }
     @media (max-width: 575.98px){
-      .tbl-mobile-hide{ display:none; }
+      .extra-sales-table thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+      .extra-sales-table, .extra-sales-table :is(tbody,tfoot,tr) { display:block; }
+      .extra-sales-table tbody tr { padding-block:.6rem; border-bottom:1px solid var(--line); }
+      .extra-sales-table td[data-label] { display:grid; grid-template-columns:minmax(6rem, 35%) minmax(0,1fr); gap:.5rem; text-align:start!important; overflow-wrap:anywhere; }
+      .extra-sales-table td[data-label]::before { content:attr(data-label); font-weight:600; }
+      .extra-sales-table tfoot tr { display:flex; justify-content:space-between; flex-wrap:wrap; }
     }
   </style>
 <?php require dirname(__DIR__).'/templates/layouts/head.php'; ?>
@@ -134,8 +139,8 @@ $qs_str = http_build_query($qs);
       <?php require dirname(__DIR__).'/templates/partials/extras-nav.php'; ?>
       <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
         <div>
-          <h3 class="m-0">Extras Sold</h3>
-          <div class="text-secondary">Query extras sales by date range and specific extra</div>
+          <h1 class="m-0">Extras Sold</h1>
+          <div class="text-secondary">Review the extras charged to guest bookings. Payment may be collected separately.</div>
         </div>
         <a class="btn btn-outline-light" href="bookings.php">Back to Bookings</a>
       </div>
@@ -143,16 +148,16 @@ $qs_str = http_build_query($qs);
       <form method="get" class="card p-3 mb-3">
         <div class="row g-2 align-items-end">
           <div class="col-12 col-sm-6 col-lg-3">
-            <label class="form-label">Start date</label>
-            <input type="date" class="form-control" name="start" value="<?php echo htmlspecialchars($filter_start); ?>">
+            <label class="form-label" for="extra_sales-start">Start date</label>
+            <input id="extra_sales-start" type="date" class="form-control" name="start" value="<?php echo htmlspecialchars($filter_start); ?>">
           </div>
           <div class="col-12 col-sm-6 col-lg-3">
-            <label class="form-label">End date</label>
-            <input type="date" class="form-control" name="end" value="<?php echo htmlspecialchars($filter_end); ?>">
+            <label class="form-label" for="extra_sales-end">End date</label>
+            <input id="extra_sales-end" type="date" class="form-control" name="end" value="<?php echo htmlspecialchars($filter_end); ?>">
           </div>
           <div class="col-12 col-lg-4">
-            <label class="form-label">Extra</label>
-            <select class="form-select" name="extra_id">
+            <label class="form-label" for="extra_sales-extra_id">Extra</label>
+            <select id="extra_sales-extra_id" class="form-select" name="extra_id">
               <option value="0">All extras</option>
               <?php foreach ($extras_list as $e): ?>
                 <option value="<?php echo (int)$e['id']; ?>" <?php echo $filter_extra === (int)$e['id'] ? 'selected' : ''; ?>>
@@ -179,13 +184,13 @@ $qs_str = http_build_query($qs);
         </div>
         <div class="col-12 col-md-4">
           <div class="card p-3 h-100">
-            <div class="text-secondary">Total Quantity Sold</div>
+            <div class="text-secondary">Quantity shown</div>
             <div class="h4 mb-0"><?php echo rtrim(rtrim(number_format($total_qty, 2), '0'), '.'); ?></div>
           </div>
         </div>
         <div class="col-12 col-md-4">
           <div class="card p-3 h-100">
-            <div class="text-secondary">Total Revenue</div>
+            <div class="text-secondary">Sales value shown</div>
             <div class="h4 mb-0">₵<?php echo number_format($total_revenue, 2); ?></div>
           </div>
         </div>
@@ -194,16 +199,16 @@ $qs_str = http_build_query($qs);
       <div class="card p-3">
         <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
           <h5 class="m-0">Extras Sales Results</h5>
-          <span class="text-secondary small">Based on booking_extras.created_at</span>
+          <span class="text-secondary small">Dates refer to when each extra was posted (UTC).</span>
         </div>
         <div class="table-responsive">
-          <table class="table table-striped align-middle">
+          <table class="table table-striped align-middle extra-sales-table">
             <thead>
               <tr>
                 <th>Date</th>
                 <th>Extra</th>
-                <th class="tbl-mobile-hide">Guest</th>
-                <th class="tbl-mobile-hide">Room</th>
+                <th>Guest</th>
+                <th>Room</th>
                 <th class="text-end">Qty</th>
                 <th class="text-end">Unit ₵</th>
                 <th class="text-end">Total ₵</th>
@@ -217,13 +222,13 @@ $qs_str = http_build_query($qs);
               <?php else: ?>
                 <?php foreach ($rows as $r): ?>
                   <tr>
-                    <td><?php echo htmlspecialchars(display_date($r['created_at'])); ?></td>
-                    <td><?php echo htmlspecialchars($r['extra_name']); ?></td>
-                    <td class="tbl-mobile-hide"><?php echo htmlspecialchars($r['guest_name'] ?? '-'); ?></td>
-                    <td class="tbl-mobile-hide"><?php echo htmlspecialchars($r['room_name'] ?? '-'); ?></td>
-                    <td class="text-end"><?php echo rtrim(rtrim(number_format((float)$r['qty'], 2), '0'), '.'); ?></td>
-                    <td class="text-end">₵<?php echo number_format((float)$r['unit_price'], 2); ?></td>
-                    <td class="text-end">₵<?php echo number_format((float)$r['line_total'], 2); ?></td>
+                    <td data-label="Date (UTC)"><?php echo htmlspecialchars(display_date($r['created_at'])); ?></td>
+                    <td data-label="Extra"><?php echo htmlspecialchars($r['extra_name']); ?></td>
+                    <td data-label="Guest"><?php echo htmlspecialchars($r['guest_name'] ?? '-'); ?></td>
+                    <td data-label="Room"><?php echo htmlspecialchars($r['room_name'] ?? '-'); ?></td>
+                    <td data-label="Quantity" class="text-end"><?php echo rtrim(rtrim(number_format((float)$r['qty'], 2), '0'), '.'); ?></td>
+                    <td data-label="Unit price" class="text-end">₵<?php echo number_format((float)$r['unit_price'], 2); ?></td>
+                    <td data-label="Sales value" class="text-end">₵<?php echo number_format((float)$r['line_total'], 2); ?></td>
                   </tr>
                 <?php endforeach; ?>
               <?php endif; ?>
@@ -231,7 +236,7 @@ $qs_str = http_build_query($qs);
             <?php if (!empty($rows)): ?>
               <tfoot>
                 <tr>
-                  <th colspan="6" class="text-end">Total Revenue</th>
+                  <th colspan="6" class="text-end">Sales value shown</th>
                   <th class="text-end">₵<?php echo number_format($total_revenue, 2); ?></th>
                 </tr>
               </tfoot>

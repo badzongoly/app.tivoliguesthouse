@@ -3,3 +3,23 @@
 .payroll h1,.payroll h2,.payroll h3,.payroll summary,.payroll dd{overflow-wrap:anywhere}.payroll input,.payroll select,.payroll form>*,.payroll label{min-width:0}.payroll [hidden]{display:none!important}
 
 .payroll a.payroll-button,.payroll a.payroll-button:visited{color:#fff}.payroll a.payroll-button{margin:.2rem .35rem .2rem 0}.payroll .payroll-row{gap:.65rem}
+
+.payroll :is(.payroll-totals, input[inputmode=decimal], [data-payroll-preview], [data-correction-preview]) {
+    font-variant-numeric: tabular-nums;
+}
+.payroll .payroll-grid { align-items: end; }
+.payroll .payroll-grid > label { margin: 0; }
+.payroll :is([data-payroll-preview], [data-correction-preview]):not(:empty) {
+    padding: .9rem;
+    margin: .25rem 0;
+    border-left: .25rem solid var(--app-green);
+    background: var(--app-paper);
+    border-radius: .4rem;
+    line-height: 1.65;
+}
+@media screen and (max-width: 480px) {
+    .payroll .payroll-totals { gap: .5rem; }
+    .payroll .payroll-totals > div { padding: .75rem; }
+    .payroll .payroll-totals dd { font-size: 1.1rem; }
+    .payroll form[method=post] :is(button, .button) { width: 100%; text-align: center; }
+}

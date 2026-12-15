@@ -12,7 +12,7 @@ const root=path.resolve(__dirname,'../..'),evidence=fs.mkdtempSync(path.join(os.
  try{context=(await call('Target.createBrowserContext')).browserContextId;const target=(await call('Target.createTarget',{url:'about:blank',browserContextId:context})).targetId;session=(await call('Target.attachToTarget',{targetId:target,flatten:true})).sessionId;await page('Page.enable');await page('Runtime.enable');
 
  await login(f.users.staff.email,'Synthetic Stock Passphrase 123!');
- for(const width of [1440,390,320]){
+ for(const width of [1440,1024,768,390,320]){
  await page('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:width<500});await nav('/stock-counts.php?page=new');
  await ev('window.picker=document.querySelector("[data-count-picker]");window.boxes=[...picker.querySelectorAll("input[type=checkbox]")];window.initialKey=picker.querySelector("[name=operation_key]").value;');
  await check('picker&&boxes.length>0&&picker.querySelector("[data-count-start]").disabled','Empty selection cannot start at '+width);
@@ -20,7 +20,12 @@ const root=path.resolve(__dirname,'../..'),evidence=fs.mkdtempSync(path.join(os.
  await check('boxes.filter(b=>b.checked).length===Math.min(50,boxes.length)&&!picker.querySelector("[data-count-start]").disabled','Select Shown respects 50-item cap');
  await ev('window.chosen=boxes.filter(b=>b.checked).length;window.search=picker.querySelector("[data-count-search]");search.value="no-such-synthetic-item-90817";search.dispatchEvent(new Event("input",{bubbles:true}));');
  await check('!picker.querySelector("[data-count-empty]").hidden&&boxes.filter(b=>b.checked).length===chosen','Search shows no-results and retains selected items');
- await ev('picker.querySelector("[data-count-clear]").click();search.value="";search.dispatchEvent(new Event("input",{bubbles:true}));boxes[0].click();');
+ await check('picker.querySelector("[data-count-clear]").disabled','Clear Shown cannot remove hidden selections');
+ await ev('picker.querySelector("[data-count-review]").click()');
+ await check('picker.querySelectorAll("[data-count-item]:not([hidden])").length===chosen&&search.value===""&&picker.querySelector("[data-count-review]").getAttribute("aria-pressed")==="true"','Review selected stocks across searches');
+ await ev('picker.querySelector("[data-count-clear]").click()');
+ await check('boxes.every(b=>!b.checked)&&picker.querySelector("[data-count-start]").disabled','Clearing the review clears the selection');
+ await ev('boxes[0].click()');
  await check('boxes.filter(b=>b.checked).length===1&&picker.querySelector("[data-count-start]").textContent==="Start Counting (1)"','Clear and single selection update feedback');
  await check('picker.querySelector("[name=purpose]").value==="Weekly Stock Count"&&!picker.querySelector("details").open&&!document.body.innerText.includes("Expected At Count")','Weekly default stays simple and balances blind');
  await check('picker.querySelector("[name=operation_key]").value===initialKey&&/^[a-f0-9]{32}$/.test(initialKey)','Picker interactions preserve durable operation key');

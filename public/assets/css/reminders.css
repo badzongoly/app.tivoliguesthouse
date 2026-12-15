@@ -3,3 +3,37 @@
 .reminders .app-section-nav{flex-wrap:wrap}
 
 .rm-history>small{display:block;margin-top:6px}
+
+.app-page .reminders { color: var(--app-ink); }
+.reminders .rm-card { border-color: var(--app-line); }
+.reminders :is(.rm-item, .rm-history) { border-color: var(--app-line); }
+.reminders .rm-item h3, .reminders .rm-item p { margin: .25rem 0; }
+.reminders .rm-item .rm-actions { flex: 0 0 auto; margin: 0; }
+.reminders .rm-actions :is(a, button) { color: var(--app-green); border-color: var(--app-line); }
+.reminders .rm-actions .rm-primary { color: white; background: var(--app-green); }
+.reminders .rm-actions .rm-primary:hover { color: white; background: var(--sneat-main-hover,var(--app-green)); }
+.reminders .rm-form { max-width: 46rem; }
+.reminders .rm-form label { margin: 0; font-size: .9rem; }
+.reminders .rm-form small { font-size: .85rem; font-weight: 400; }
+.reminders .rm-form .rm-check {
+    cursor: pointer;
+    padding: .75rem;
+    border-radius: .6rem;
+    border: 1px solid var(--app-line);
+}
+.reminders .rm-check:has(input:disabled) { cursor: default; }
+.reminders .rm-check:has(input:checked) { background: var(--app-paper); }
+.reminders .rm-check input { accent-color: var(--app-green); margin-top: 2px; }
+.reminders .rm-item[data-unread] h3 { color: var(--app-green); }
+.reminders .rm-item[data-unread] > div:first-child {
+    border-inline-start: 3px solid var(--app-green);
+    padding-inline-start: .75rem;
+}
+@media (max-width: 700px) {
+    .reminders .rm-item { flex-direction: column; align-items: stretch; gap: .75rem; }
+    .reminders .rm-actions { gap: .5rem; }
+    .reminders .rm-actions > * { flex: 1 1 auto; }
+    .reminders .rm-actions form button { width: 100%; }
+    .reminders .rm-actions .rm-button { padding-inline: .75rem; }
+    .reminders .rm-form input:not([type=checkbox]), .reminders .rm-form select { font-size: 1rem; }
+}

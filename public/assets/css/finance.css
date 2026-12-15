@@ -14,3 +14,61 @@
 }
 
 .finance-day-filter{gap:.5rem;flex-wrap:nowrap}.finance-day-filter label{margin:0;min-width:0}.finance-day-filter input[type=date]{min-width:0;min-height:44px;padding-inline:.5rem}.finance-day-filter button{flex:none;min-height:44px;padding-inline:.75rem}
+.payment-totals {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: .75rem;
+    margin: 1.25rem 0 .75rem;
+}
+.payment-totals > div {
+    padding: .9rem;
+    background: var(--app-paper);
+    border-radius: .65rem;
+    overflow-wrap: anywhere;
+}
+.payment-totals dt { font-weight: 600; }
+.payment-totals dd { margin: 0; font-variant-numeric: tabular-nums; }
+.payment-totals dd:first-of-type {
+    font-size: clamp(1.15rem, 3vw, 1.45rem);
+    font-weight: 700;
+    margin: .25rem 0 .6rem;
+}
+.payment-totals dd + dd {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: .2rem .5rem;
+    padding: .35rem 0;
+    border-top: 1px solid var(--app-line);
+    font-size: .9rem;
+}
+.payment-guide { margin-bottom: .75rem; }
+.payment-guide summary { color: var(--app-green); font-weight: 600; cursor: pointer; }
+.finance .finance-value { font-size: clamp(1.35rem, 3vw, 1.8rem); overflow-wrap: anywhere; }
+.finance :is(.finance-value, td, input[inputmode=decimal]) { font-variant-numeric: tabular-nums; }
+.finance .finance-payment-table td[data-label="Amount"] strong { white-space: nowrap; }
+@media screen and (min-width: 601px) {
+    .finance .finance-payment-table :is(td[data-label="Amount"], th:nth-child(4)) { text-align: right; }
+}
+.finance-form > :is(label, details, fieldset) { min-width: 0; overflow-wrap: anywhere; }
+.finance-form > label { align-content: end; }
+.finance-form label:has(small) { align-content: start; }
+.finance-form > details, .finance-form > fieldset { grid-column: 1/-1; }
+#weekly-close-form fieldset { border: 0; padding: 0; margin: 0; }
+#weekly-close-form input[type=radio] { width: 1.2rem; height: 1.2rem; margin: 0; padding: 0; accent-color: var(--app-green); }
+#weekly-close-form legend { font-weight: 600; margin-bottom: .5rem; }
+#weekly-close-form fieldset label {
+    align-items: center;
+    min-height: 2.75rem;
+    cursor: pointer;
+    padding: .6rem .75rem;
+    border: 1px solid var(--app-line);
+    border-radius: .55rem;
+    margin: .45rem 0;
+}
+#weekly-close-form fieldset label:has(input:checked) {
+    border-color: var(--app-green);
+    background: var(--app-paper);
+    font-weight: 600;
+}

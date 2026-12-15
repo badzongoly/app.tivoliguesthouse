@@ -47,3 +47,51 @@
 .or-bars meter.or-negative::-webkit-meter-optimum-value { background: #a44e2e; }
 .or-series { max-height: 25rem; overflow: auto; }
 .or-pages { margin-top: .8rem; align-items: center; }
+
+.or td.or-money { text-align: right; white-space: nowrap; font-weight: 600; }
+.or-cards > div { display: flex; flex-direction: column; min-width: 0; }
+.or-cards > div > div { margin-top: auto; padding-top: .5rem; }
+.or-cards a, .or-panel > a, .or-pages a, .or-heatmap td a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+    max-width: 100%;
+    line-height: 1.35;
+}
+.or-cards a { font-weight: 600; text-underline-offset: .18em; }
+.or .or-heatmap :is(th,td) { padding: .3rem .6rem; white-space: nowrap; }
+.or .or-heatmap th:first-child { white-space: normal; z-index: 1; }
+.or-bars li > div { align-items: center; }
+.or-bars li a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+@media screen and (max-width: 600px) {
+    .or-cards { gap: .5rem; }
+    .or-cards > div { flex-flow: row wrap; gap: .25rem .5rem; align-items: baseline; padding: .75rem 1rem; }
+    .or-cards dt { flex: 1 1 7rem; }
+    .or-cards dd { margin: 0 0 0 auto; max-width: 100%; }
+    .or-cards > div > :is(small, div) { flex-basis: 100%; }
+    .or-cards > div > div { padding-top: .15rem; }
+    .or-cards a { width: 100%; justify-content: start; }
+    .or-pages span { flex-basis: 100%; order: -1; }
+    .or-pages a { flex: 1; }
+}
+
+.or-adjustments { border: 1px solid var(--app-line); border-radius: .75rem; background: white; padding: 1rem; }
+.or-adjustments h2 { margin: 0 0 .25rem; }
+.or-adjustments > p { color: var(--app-muted); }
+.or-adjustments #adjustment-notes { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 20rem),1fr)); gap: .75rem; margin-top: .75rem; }
+.or-adjustments #adjustment-notes p { padding: .875rem; border-radius: .625rem; background: var(--app-paper); }
+@media screen {
+    .or .or-heading { padding: 0; background: transparent; border: 0; }
+    .or .or-heading h1 { font-size: 1.8rem; }
+    .or .or-adjustments button { margin-top: .625rem; }
+    .or .or-adjustments [aria-expanded=false]:not([hidden]) + #adjustment-notes { display: none; }
+    .or .or-filters, .or .or-panel, .or .or-cards > div { border-color: var(--app-line); }
+    .or .or-cards dt, .or .or-note, .or .or-cards small { color: var(--app-muted); }
+    .or .or-cards dd { color: var(--app-ink); }
+}
+@media print {
+    .or-adjustments button { display: none; }
+    .or-adjustments #adjustment-notes { display: block; }
+}

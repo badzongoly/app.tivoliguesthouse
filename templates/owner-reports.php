@@ -26,7 +26,13 @@ function orTable(string $caption,array $head,array $rows): void
     <div class="or-scroll" tabindex="0" role="region" aria-label="<?=access_h($caption)?>">
         <table><caption><?=access_h($caption)?></caption>
             <thead><tr><?php foreach ($head as $label): ?><th scope="col"><?=access_h($label)?></th><?php endforeach ?></tr></thead>
-            <tbody><?php foreach ($rows as $row): ?><tr><?php foreach ($row as $value): ?><td><?php if(is_array($value)): ?><a href="<?=access_h($value['href'])?>"><?=access_h($value['label'])?></a><?php else: ?><?=access_h($value)?><?php endif ?></td><?php endforeach ?></tr><?php endforeach ?></tbody>
+            <tbody>
+            <?php foreach ($rows as $row): ?><tr>
+                <?php foreach ($row as $value): ?>
+                <td<?=is_string($value) && str_starts_with($value,'GH₵')?' class="or-money"':''?>><?php if(is_array($value)): ?><a href="<?=access_h($value['href'])?>"><?=access_h($value['label'])?></a><?php else: ?><?=access_h($value)?><?php endif ?></td>
+                <?php endforeach ?>
+            </tr><?php endforeach ?>
+            </tbody>
         </table>
     </div>
     <?php
@@ -88,11 +94,6 @@ require __DIR__.'/layouts/start.php';
     <?php if ($view !== 'daily'): ?>
         <header class="or-heading"><h1><?=access_h(Reports::VIEWS[$view])?></h1></header>
     <?php endif ?>
-    <?php if(!empty($data['payroll_adjustments']['count'])):?><p>Staff payroll recording adjustments in this range: cost <?=orMoney($data['payroll_adjustments']['cost'])?>; recorded payout <?=orMoney($data['payroll_adjustments']['paid'])?>. Review full staff cost/profit in Finance &amp; Cash; the operating-expense chart retains its original basis.</p><?php endif?>
-    <?php if(!empty($data['purchase_adjustments']['count'])):?><p>Linked purchase/provider corrections are posted in this range. Cost effect <?=orMoney($data['purchase_adjustments']['cost'])?>; recorded payout effect <?=orMoney($data['purchase_adjustments']['paid'])?>. No money moved by these corrections. Original costs, payments and closed snapshots remain retained.</p><?php endif?>
-    <?php if($view==='monthly'&&!empty($data['expense_adjustments']['count'])):?><p>Costs include linked expense corrections by posting date. Original expense entries and closed snapshots remain fixed; corrections do not move money.</p><?php endif?>
-    <?php if(in_array($view,['daily','cash','monthly'],true)&&!empty($data['receipt_adjustments']['count'])):?><p>Recorded totals include <?=(int)$data['receipt_adjustments']['count']?> receipt corrections: <?=orMoney($data['receipt_adjustments']['delta'])?>, posted in this range. No money moved; earned revenue is unchanged. Original receipt entries and adjustments remain separately visible.</p><?php endif?>
-    <?php if(!empty($data['charge_adjustments']['count'])):?><p>Guest charge adjustments posted in this range: <?=orMoney($data['charge_adjustments']['total'])?>. Room <?=orMoney($data['charge_adjustments']['room'])?> · Extras <?=orMoney($data['charge_adjustments']['extras'])?> · Incidentals <?=orMoney($data['charge_adjustments']['incidental'])?>. These change charges, not collections or stock quantities. Earlier closed snapshots remain fixed.</p><?php endif?>
     <nav class="or-tabs workspace-tab-strip" aria-label="Dashboard reports">
         <?php foreach (Reports::VIEWS as $key=>$label): ?>
             <a href="<?=orUrl($key==='daily' && $view==='daily' ? ['view'=>$key,'end'=>$f['end']] : ['view'=>$key])?>" <?=$key===$view?'aria-current="page"':''?>><?=access_h($label)?></a>
@@ -121,6 +122,27 @@ require __DIR__.'/layouts/start.php';
         <?php endif ?>
         <button type="submit">Apply Filters</button>
     </form>
+    <?php
+    $adjustmentTypes=[];
+    foreach (['payroll'=>'Payroll', 'purchase'=>'Purchases', 'expense'=>'Expenses', 'receipt'=>'Receipts', 'charge'=>'Guest charges'] as $source=>$label) {
+        if ($source==='expense' && $view!=='monthly') continue;
+        if ($source==='receipt' && !in_array($view,['daily','cash','monthly'],true)) continue;
+        if (!empty($data[$source.'_adjustments']['count'])) $adjustmentTypes[]=$label;
+    }
+    if ($adjustmentTypes): ?>
+    <section class="or-adjustments" aria-label="Adjustments included in this period">
+        <h2>Adjustments Included</h2>
+        <p><?=access_h(implode(' · ',$adjustmentTypes))?></p>
+        <button type="button" class="secondary" aria-expanded="false" aria-controls="adjustment-notes" data-adjustment-toggle hidden>Show Adjustment Details</button>
+        <div id="adjustment-notes">
+    <?php if(!empty($data['payroll_adjustments']['count'])):?><p>Staff payroll recording adjustments in this range: cost <?=orMoney($data['payroll_adjustments']['cost'])?>; recorded payout <?=orMoney($data['payroll_adjustments']['paid'])?>. Review full staff cost/profit in Finance &amp; Cash; the operating-expense chart retains its original basis.</p><?php endif?>
+    <?php if(!empty($data['purchase_adjustments']['count'])):?><p>Linked purchase/provider corrections are posted in this range. Cost effect <?=orMoney($data['purchase_adjustments']['cost'])?>; recorded payout effect <?=orMoney($data['purchase_adjustments']['paid'])?>. No money moved by these corrections. Original costs, payments and closed snapshots remain retained.</p><?php endif?>
+    <?php if($view==='monthly'&&!empty($data['expense_adjustments']['count'])):?><p>Costs include linked expense corrections by posting date. Original expense entries and closed snapshots remain fixed; corrections do not move money.</p><?php endif?>
+    <?php if(in_array($view,['daily','cash','monthly'],true)&&!empty($data['receipt_adjustments']['count'])):?><p>Recorded totals include <?=(int)$data['receipt_adjustments']['count']?> receipt corrections: <?=orMoney($data['receipt_adjustments']['delta'])?>, posted in this range. No money moved; earned revenue is unchanged. Original receipt entries and adjustments remain separately visible.</p><?php endif?>
+    <?php if(!empty($data['charge_adjustments']['count'])):?><p>Guest charge adjustments posted in this range: <?=orMoney($data['charge_adjustments']['total'])?>. Room <?=orMoney($data['charge_adjustments']['room'])?> · Extras <?=orMoney($data['charge_adjustments']['extras'])?> · Incidentals <?=orMoney($data['charge_adjustments']['incidental'])?>. These change charges, not collections or stock quantities. Earlier closed snapshots remain fixed.</p><?php endif?>
+        </div>
+    </section>
+    <?php endif ?>
 
     <?php if (!$historicalDaily): ?><p><a href="<?=access_h(access_url('finance.php?page=discrepancies'))?>">Review Cash &amp; MoMo Discrepancies</a></p><?php endif ?>
     <?php if($expenseCorrectionAttention):?><p class="or-alert" role="status"><?=$expenseCorrectionAttention?> expense correction requests need attention. <a href="<?=access_h(access_url('financial-corrections.php?area=expenses&page=requests'))?>">Review Expense Corrections</a></p><?php endif?>

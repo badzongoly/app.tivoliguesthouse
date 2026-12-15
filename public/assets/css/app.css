@@ -36,6 +36,26 @@
     .app-page .app-account .app-account-name { display: block; max-width: clamp(42px, 17vw, 92px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .app-page .app-account .app-account-name small { display: none; }
 }
+@media screen and (max-width: 600px) {
+    .app-page main label:has(> input:is([type=date], [type=datetime-local], [type=month])) {
+        min-width: 0;
+        max-width: 100%;
+    }
+    .app-page main input:is([type=date], [type=datetime-local], [type=month]) {
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+}
+.app-page [tabindex="0"]:focus-visible {
+    outline: 3px solid var(--app-green, #193e34);
+    outline-offset: -3px;
+}
+
+@media print { .app-table-hint,.app-to-top { display:none!important } }
+
+/* Filter and picker styles must respect controls hidden by the current step. */
+#workspace-main :is(button, a, label, input, select, textarea)[hidden] { display: none !important; }
 
 /* Align workspace filters independently of the spacing used by editing forms. */
 #workspace-main :is(form[method="get"], .stock-count-filters) :is(input:not([type="hidden"]), select, button, a) {

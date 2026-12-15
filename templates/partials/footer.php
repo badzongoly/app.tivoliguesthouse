@@ -1,1 +1,1 @@
-<footer class="app-footer"><span>© <?=gmdate('Y')?> Tivoli Guesthouse</span><span>Staff workspace · Times in UTC</span></footer>
+<footer class="app-footer"><span>© <?=gmdate('Y')?> Tivoli Guesthouse</span><span>Staff workspace · Times in UTC</span><a class="app-to-top" href="#workspace-main">Back to Top <span aria-hidden="true">↑</span></a></footer>

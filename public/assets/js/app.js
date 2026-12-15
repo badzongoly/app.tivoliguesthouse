@@ -20,7 +20,9 @@
   try { if (localStorage.getItem('tivoli.sidebar.collapsed') === '1') body.classList.add('app-collapsed'); } catch (_) {}
   toggle.addEventListener('click', () => {
     if (mobile.matches) {
-      body.classList.add('app-menu-open'); sync(); (focusable()[0] || sidebar).focus();
+      body.classList.add('app-menu-open');
+      sync();
+      (sidebar.querySelector('[aria-current="page"]') || focusable()[0] || sidebar).focus();
     } else {
       body.classList.toggle('app-collapsed');
       try { localStorage.setItem('tivoli.sidebar.collapsed', body.classList.contains('app-collapsed') ? '1' : '0'); } catch (_) {}
@@ -43,7 +45,14 @@
     }
   });
   document.addEventListener('click', event => document.querySelectorAll('.app-account[open]').forEach(item => { if (!item.contains(event.target)) item.open = false; }));
-  mobile.addEventListener('change', () => { close(false); });
+  mobile.addEventListener('change', () => {
+    const moveToToggle = mobile.matches && sidebar.contains(document.activeElement);
+    close(moveToToggle);
+  });
+  document.addEventListener('focusin', event => {
+    const account = document.querySelector('.app-account[open]');
+    if (account && !account.contains(event.target) && !event.target.closest('dialog')) account.open = false;
+  });
   sync();
 })();
 
@@ -87,3 +96,60 @@
     addEventListener('pageshow',render);
   }
 })();
+
+// Keep wide ledgers scrollable with a keyboard as well as a touch screen.
+// Leave existing responsive containers and table semantics intact.
+(() => {
+  const main = document.getElementById('workspace-main');
+  if (!main || !window.ResizeObserver) return;
+  for (const table of main.querySelectorAll('table')) {
+    if (table.closest('dialog,table table') || table.matches('.extras-catalogue-table')) continue;
+    let box = table.parentElement;
+    if (!['auto','scroll'].includes(getComputedStyle(box).overflowX)) {
+      box = document.createElement('div');
+      box.className = 'app-table-viewport';
+      table.before(box);
+      box.append(table);
+    }
+    const hint = document.createElement('div');
+    hint.className = 'app-table-hint';
+    hint.hidden = true;
+    const icon = document.createElement('span');
+    icon.setAttribute('aria-hidden','true');
+    icon.textContent = '\u2194';
+    hint.append(icon, 'Scroll sideways for more columns');
+    box.before(hint);
+    const addTabStop = !box.hasAttribute('tabindex');
+    const addLabel = !box.hasAttribute('aria-label') && !box.hasAttribute('aria-labelledby') && !box.hasAttribute('role');
+    const update = () => {
+      const wide = box.clientWidth > 0 && box.scrollWidth > box.clientWidth + 2;
+      hint.hidden = !wide;
+      if (addTabStop) {
+        if (wide) box.tabIndex = 0;
+        else box.removeAttribute('tabindex');
+      }
+      if (!addLabel) return;
+      if (wide) {
+        const heading = table.caption || box.closest('section, .card')?.querySelector('h2,h3,h4,h5');
+        box.setAttribute('role','region');
+        box.setAttribute('aria-label',(heading?.textContent.trim() || 'Table') + '. Scroll sideways for more columns.');
+      } else {
+        box.removeAttribute('role');
+        box.removeAttribute('aria-label');
+      }
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(box);
+    observer.observe(table);
+  }
+})();
+
+// Keep accounting explanations visible without scripting and on paper.
+for (const toggle of document.querySelectorAll('[data-adjustment-toggle]')) {
+  toggle.hidden = false;
+  toggle.addEventListener('click', () => {
+    const expand = toggle.getAttribute('aria-expanded') !== 'true';
+    toggle.setAttribute('aria-expanded', String(expand));
+    toggle.textContent = expand ? 'Hide Adjustment Details' : 'Show Adjustment Details';
+  });
+}

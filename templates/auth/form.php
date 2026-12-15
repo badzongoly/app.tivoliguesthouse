@@ -24,8 +24,10 @@ if($current) {
   <meta name="theme-color" content="#183e34">
   <title><?=access_h($title)?> · Tivoli Guesthouse</title>
   <link rel="stylesheet" href="<?=access_h(access_url('assets/css/access.css'))?>">
-  <link rel="stylesheet" href="<?=access_h(access_url('assets/css/auth.css'))?>">
-  <script src="<?=access_h(access_url('assets/js/passwords.js'))?>" defer></script>
+  <?php require_once dirname(__DIR__).'/layouts/context.php'; ?>
+  <link rel="stylesheet" href="<?=access_h(workspace_asset_url('assets/css/auth.css'))?>">
+  <link rel="stylesheet" media="screen" href="<?=access_h(workspace_asset_url('assets/css/sneat-workspace.css'))?>">
+  <script src="<?=access_h(workspace_asset_url('assets/js/passwords.js'))?>" defer></script>
 </head>
 <body class="auth-page">
 <main class="auth-shell">

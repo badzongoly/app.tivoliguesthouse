@@ -28,6 +28,8 @@
 .extras-catalogue-table details .button { display: block; min-height: 44px; width: fit-content; margin-block: .35rem; }
 .catalogue-price, .catalogue-available { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
+.catalogue-mobile-label { display: none; }
+
 @media (max-width: 680px) {
     .extras-catalogue-filters { grid-template-columns: repeat(2, minmax(0,1fr)); gap: .5rem; }
     .extras-catalogue-filters label:first-of-type,
@@ -47,9 +49,29 @@
     .extras-catalogue-table .catalogue-category { grid-row: 2; color: #436258; }
     .extras-catalogue-table .catalogue-price { grid-row: 1; grid-column: 2; font-weight: 650; }
     .extras-catalogue-table .catalogue-available { grid-row: 2; grid-column: 2; text-align: end; }
-    .extras-catalogue-table .catalogue-available::before { content: 'Available '; }
+    .catalogue-mobile-label { display: inline; font-weight: normal; }
     .extras-catalogue-table .catalogue-status { grid-row: 3; grid-column: 1; }
     .extras-catalogue-table .catalogue-details { grid-row: 3; grid-column: 2; }
     .extras-catalogue-table .catalogue-details:not(:has(details[open])) summary { text-align: end; }
     .extras-catalogue-table .catalogue-details:has(details[open]) { grid-row: 4; grid-column: 1 / -1; }
+}
+
+#extras-catalogue .catalogue-details summary { color: var(--app-green); font-weight: 650; }
+#extras-catalogue .catalogue-details details[open] { background: var(--app-paper); border-radius: .625rem; padding: .25rem .75rem .75rem; }
+#extras-catalogue .catalogue-details dl div { flex-wrap: wrap; justify-content: space-between; }
+#extras-catalogue .catalogue-details dd { min-width: 0; overflow-wrap: anywhere; }
+#extras-catalogue .catalogue-details .button { width: 100%; text-align: center; }
+#extras-catalogue #catalogue-results { scroll-margin-block: .75rem; color: var(--app-muted); font-variant-numeric: tabular-nums; }
+#extras-catalogue nav[aria-label="Catalogue Pages"] { justify-content: space-between; }
+#extras-catalogue nav[aria-label="Catalogue Pages"] a { display: inline-flex; min-height: 44px; padding: .5rem .75rem; align-items: center; border-radius: .5rem; border: 1px solid var(--app-line); }
+@media screen and (max-width: 680px) {
+    #extras-catalogue .extras-catalogue-table tbody tr { grid-template-columns: minmax(0, 1fr) minmax(6rem, 42%); gap: .375rem .625rem; }
+    #extras-catalogue :is(.catalogue-price,.catalogue-available) { text-align: end; white-space: normal; overflow-wrap: anywhere; }
+    #extras-catalogue .catalogue-mobile-label { display: block; color: var(--app-muted); font-size: .8125rem; }
+    #extras-catalogue .catalogue-details details { margin: 0; }
+    #extras-catalogue :is(.catalogue-name,.catalogue-category,.catalogue-status,.catalogue-details) { min-width: 0; }
+    #extras-catalogue .stay-badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+}
+@media screen and (max-width: 365px) {
+    #extras-catalogue .extras-catalogue-filters { grid-template-columns: minmax(0,1fr); }
 }

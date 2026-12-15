@@ -200,12 +200,38 @@ $room_nights30 = $chartAdmin?_countBookedNightsByRoom($mysqli, $rooms_list, 30):
     .sidebar-toggle{ position:fixed; left:12px; top:12px; z-index:1050; display:none; }
     @media (max-width: 991.98px){ .sidebar-toggle{ display:inline-flex; align-items:center; gap:.5rem; } }
 
-    /* Charts scale with viewport */
-    .chart-box{ height:380px; }
-    @media (max-width: 1199.98px){ .chart-box{ height:320px; } }
-    @media (max-width: 991.98px){ .chart-box{ height:280px; } }
-    @media (max-width: 575.98px){ .chart-box{ height:240px; } }
-
+    /* Give each chart its own measured area so labels and notes never overlay it. */
+    .shift-chart { position: relative; min-width: 0; height: clamp(14rem, 30vw, 22rem); }
+    .chart-box { min-width: 0; }
+    .chart-box details { margin-top: .75rem; border-top: 1px solid var(--app-line); }
+    .chart-box summary { color: var(--app-green); font-weight: 600; }
+    .shift-series { max-height: 18rem; overflow: auto; margin: 0; font-variant-numeric: tabular-nums; }
+    .shift-series div { display: flex; justify-content: space-between; gap: .75rem; padding: .5rem; border-bottom: 1px solid var(--app-line); }
+    .shift-series dt { min-width: 0; font-weight: 500; }
+    .shift-series dd { margin: 0; font-weight: 650; }
+    .shift-zero:not([hidden]) { display: grid; align-items: center; min-height: 7rem; margin: auto 0; padding: 1.25rem; border-radius: .75rem; background: var(--app-paper); }
+    .shift-ready span { text-wrap: balance; }
+    .app-page #workspace-main .app-page-heading-row time { color: var(--app-muted); }
+    .app-page #workspace-main .app-page-heading-row { margin-bottom: 1rem; }
+    .app-page #workspace-main .chart-box { height: 100%; }
+    .chart-box .text-secondary { font-size: .875rem; margin: .75rem 0 0; }
+    .shift-ready a.card { display: flex; flex-direction: column; justify-content: space-between; gap: .25rem; }
+    .shift-ready a.card:hover { border-color: var(--app-green); }
+    .shift-ready strong, .shift-receipts strong { font-variant-numeric: tabular-nums; }
+    .shift-receipts { background: linear-gradient(110deg, #fff, var(--sneat-tint)); }
+    .app-page #workspace-main .shift-actions a { display: inline-flex; align-items: center; justify-content: center; line-height: 1.25; }
+    .app-page #workspace-main .shift-actions .btn-outline-primary { border-color: var(--app-green); color: var(--app-green); background: white; }
+    .app-page #workspace-main .shift-actions .btn-outline-primary:hover { background: var(--sneat-tint); }
+    .app-page #workspace-main .shift-range button[aria-pressed=false] { background: white; color: var(--app-green); }
+    @media (max-width: 680px) {
+      .app-page #workspace-main .shift-actions { display: grid!important; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .shift-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+      .shift-actions > a { padding-inline: .5rem; }
+      .app-page #workspace-main .shift-ready { --bs-gutter-x: .625rem; --bs-gutter-y: .625rem; }
+      .app-page #workspace-main .shift-ready a.card { line-height: 1.3; padding: .875rem!important; }
+      .shift-receipts { flex-direction: row; align-items: baseline; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+      .shift-receipts p { flex: 1 1 100%; }
+    }
     /* Tighten headings on small screens */
     h5.m-0 { line-height:1.2; }
   </style>
@@ -222,7 +248,7 @@ $room_nights30 = $chartAdmin?_countBookedNightsByRoom($mysqli, $rooms_list, 30):
 <div class="content">
   <?php include dirname(__DIR__).'/templates/partials/navtop.php'; ?>
   <main id="workspace-main" tabindex="-1" class="container py-4">
-    <div class="app-page-heading-row"><div><h1>Today</h1></div></div>
+    <div class="app-page-heading-row"><div><h1>Today</h1><time class="d-xl-none" datetime="<?=gmdate('Y-m-d')?>"><?=gmdate('D, j M Y')?> UTC</time></div></div>
     <?php if($continueCleaning):?>
     <section class="card p-3 mb-3" aria-labelledby="continue-work">
       <h2 id="continue-work" class="h4">Continue My Work</h2>
@@ -230,7 +256,7 @@ $room_nights30 = $chartAdmin?_countBookedNightsByRoom($mysqli, $rooms_list, 30):
     </section>
     <?php endif?>
     <?php if($dashboardCanBook || $dashboardCanPrepare || $dashboardCanRecordIncome):?>
-    <nav class="app-shift-actions d-flex flex-wrap gap-2 mb-3" aria-label="Shift actions">
+    <nav class="app-shift-actions shift-actions d-flex flex-wrap gap-2 mb-3" aria-label="Shift actions">
       <?php if($dashboardCanBook):?>
       <?php if($roomCounts !== null):?><a class="btn btn-primary py-2" href="<?=access_h(stay_url(['preparation'=>'ready']))?>#stay-workspace">Check In Guest</a><?php endif?>
       <a class="btn btn-outline-primary py-2" href="<?=access_h(stay_url(['section'=>'folios']))?>#stay-workspace">Find Guest</a>
@@ -243,7 +269,7 @@ $room_nights30 = $chartAdmin?_countBookedNightsByRoom($mysqli, $rooms_list, 30):
     </nav>
     <?php endif?>
     <?php if($roomCounts !== null):?>
-    <section class="row g-3" aria-label="Room readiness">
+    <section class="row g-3 shift-ready" aria-label="Room readiness">
       <?php foreach(['ready'=>'Ready for Check-In','cleaning'=>'Being Cleaned','inspection'=>'Awaiting Inspection','blocked'=>'Blocked'] as $state=>$label):if(!isset($roomCounts[$state]))continue;?>
       <div class="col-6 col-lg-3"><a class="card p-3 h-100" href="<?=access_h(stay_url(['preparation'=>$state]))?>#stay-workspace">
         <span><?=$label?></span><strong class="h2 mb-0"><?=$roomCounts[$state]?></strong>
@@ -251,7 +277,7 @@ $room_nights30 = $chartAdmin?_countBookedNightsByRoom($mysqli, $rooms_list, 30):
       <?php endforeach?>
     </section>
     <?php endif?>
-    <section class="card p-3 mt-3" aria-label="Today's receipts">
+    <section class="card p-3 mt-3 shift-receipts" aria-label="Today's receipts">
       <span>Today's Recorded Receipts</span>
       <strong class="h3 mb-0">₵<?=number_format($today_rev,2)?></strong>
       <?php if($receiptCorrections['count']):?><p>Today's recorded receipt totals include recording corrections. These move no money and do not change earned room revenue.</p><?php endif?>
@@ -259,27 +285,39 @@ $room_nights30 = $chartAdmin?_countBookedNightsByRoom($mysqli, $rooms_list, 30):
 
     <!-- Charts with 7/14/30 toggle; stack on mobile -->
     <div class="row g-3 mt-1">
+      <?php if($chartAdmin):?>
       <div class="col-12 d-flex justify-content-end">
-        <div class="btn-group flex-wrap" role="group" aria-label="Range">
-          <button type="button" class="btn btn-outline-primary <?=$chartAdmin?'':'active'?>" id="range7">7d</button>
-          <?php if($chartAdmin):?><button type="button" class="btn btn-outline-primary" id="range14">14d</button>
-          <button type="button" class="btn btn-outline-primary active" id="range30">30d</button><?php endif?>
+        <div class="btn-group flex-wrap shift-range" role="group" aria-label="Chart range">
+          <button type="button" class="btn btn-outline-primary" id="range7">7 days</button>
+          <button type="button" class="btn btn-outline-primary" id="range14">14 days</button>
+          <button type="button" class="btn btn-outline-primary active" id="range30">30 days</button>
         </div>
       </div>
-      <div class="col-12 col-md-6">
+      <?php endif?>
+      <div class="col-12 col-xl-6">
         <div class="card p-3 chart-box">
           <div class="d-flex justify-content-between align-items-center mb-2">
             <h5 class="m-0" id="revTitle">Daily Revenue (<?=$chartDays?> days)</h5>
           </div>
-          <canvas id="revChart" aria-label="Daily revenue chart" role="img"></canvas>
+          <p class="shift-zero" hidden>All recorded daily totals are zero for this period.</p>
+          <div class="shift-chart"><canvas id="revChart" aria-label="Daily revenue chart" role="img"></canvas></div>
+          <details id="receipt-values"><summary>View Daily Amounts</summary>
+            <dl class="shift-series" aria-label="Daily amounts" tabindex="0"></dl>
+          </details>
         </div>
       </div>
-      <div class="col-12 col-md-6">
+      <div class="col-12 col-xl-6">
         <div class="card p-3 chart-box">
           <div class="d-flex justify-content-between align-items-center mb-2">
             <h5 class="m-0" id="occTitle">Booked Nights by Room (last <?=$chartDays?> days)</h5>
           </div>
-          <canvas id="occChart" aria-label="Booked nights by room chart" role="img"></canvas>
+          <div class="shift-chart"><canvas id="occChart" aria-label="Booked nights by room chart" role="img"></canvas></div>
+          <details id="room-values"><summary>View Nights by Room</summary>
+            <label for="room-series-query">Find a Room</label>
+            <input id="room-series-query" class="form-control mb-2" type="search" autocomplete="off">
+            <dl class="shift-series" aria-label="Nights by room" tabindex="0"></dl>
+            <p role="status" hidden>No matching rooms.</p>
+          </details>
           <p class="text-secondary">Reported departures with unknown times are excluded until owner review.</p>
         </div>
       </div>
@@ -293,18 +331,6 @@ $room_nights30 = $chartAdmin?_countBookedNightsByRoom($mysqli, $rooms_list, 30):
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script>
   (function(){
-    // Sidebar: toggle + backdrop close
-    const btn = document.getElementById('btnSidebar');
-    btn?.addEventListener('click', ()=>{ document.body.classList.toggle('sidebar-open'); });
-    document.addEventListener('click', (e)=>{
-      if (document.body.classList.contains('sidebar-open')){
-        const s = document.querySelector('.sidebar');
-        if (s && !s.contains(e.target) && !btn.contains(e.target)){
-          document.body.classList.remove('sidebar-open');
-        }
-      }
-    });
-
     // Charts: expect these globals to be echoed by your PHP controller
     const allLabels = window.allLabels || <?php echo json_encode(array_map('display_date',$labels ?? [])); ?>;
     const allRev    = window.allRev    || <?php echo json_encode($rev_series ?? [], JSON_NUMERIC_CHECK); ?>;
@@ -320,9 +346,9 @@ $room_nights30 = $chartAdmin?_countBookedNightsByRoom($mysqli, $rooms_list, 30):
     function makeRevConfig(labels, data){
       return {
         type: 'bar',
-        data: { labels, datasets: [{ label: 'Daily Revenue', data, borderWidth: 0 }] },
+        data: { labels, datasets: [{ label: 'Daily Revenue', data, backgroundColor: '#5948c3', borderRadius: 4, borderWidth: 0 }] },
         options: {
-          responsive: true, maintainAspectRatio: false,
+          responsive: true, maintainAspectRatio: false, animation: false,
           scales: { y: { beginAtZero: true, ticks: { callback: v => '₵' + Number(v).toLocaleString() } } },
           plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => '₵' + Number(ctx.parsed.y).toLocaleString() } } }
         }
@@ -332,14 +358,48 @@ $room_nights30 = $chartAdmin?_countBookedNightsByRoom($mysqli, $rooms_list, 30):
     function makeOccConfig(labels, data){
       return {
         type: 'bar',
-        data: { labels, datasets: [{ label: 'Booked Nights', data, borderWidth: 0 }] },
+        data: { labels, datasets: [{ label: 'Booked Nights', data, backgroundColor: '#197064', borderRadius: 4, borderWidth: 0 }] },
         options: {
-          responsive: true, maintainAspectRatio: false,
-          scales: { y: { beginAtZero: true, ticks: { precision:0 } } },
+          responsive: true, maintainAspectRatio: false, animation: false,
+          scales: {
+            y: { beginAtZero: true, ticks: { precision:0 } },
+            x: { ticks: { maxRotation: 35, callback(value) {
+              const name = this.getLabelForValue(value);
+              return name.length > 18 ? name.slice(0, 17) + '…' : name;
+            } } }
+          },
           plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => `${ctx.parsed.y} night${ctx.parsed.y === 1 ? '' : 's'}` } } }
         }
       };
     }
+
+    const dailyValues = document.getElementById('receipt-values');
+    const roomValues = document.getElementById('room-values');
+    const roomQuery = document.getElementById('room-series-query');
+    const cedis = new Intl.NumberFormat('en-GH', {style:'currency',currency:'GHS'});
+    let currentNights = [];
+    function fillSeries(panel, names, values, showValue, filter = '') {
+      const fragment = document.createDocumentFragment();
+      names.forEach((name,index) => {
+        if (filter && !String(name).toLocaleLowerCase().includes(filter)) return;
+        const row = document.createElement('div');
+        const key = document.createElement('dt'), value = document.createElement('dd');
+        key.textContent = name;
+        value.textContent = showValue(values[index]);
+        row.append(key,value);
+        fragment.append(row);
+      });
+      const list = panel.querySelector('dl');
+      list.replaceChildren(fragment);
+      list.scrollTop = 0;
+    }
+    function showRooms() {
+      if (!roomValues.open) return;
+      fillSeries(roomValues, roomLabels, currentNights, value => value + (value === 1 ? ' night' : ' nights'), roomQuery.value.trim().toLocaleLowerCase());
+      roomValues.querySelector('[role=status]').hidden = !!roomValues.querySelector('dt');
+    }
+    roomQuery.addEventListener('input',showRooms);
+    roomValues.addEventListener('toggle',showRooms);
 
     function render(n){
       if(!allowedRanges.includes(n))n=allowedRanges[0];
@@ -347,7 +407,16 @@ $room_nights30 = $chartAdmin?_countBookedNightsByRoom($mysqli, $rooms_list, 30):
       const rev = sliceLast(allRev, n);
       const occCounts = n===7 ? nights7 : (n===14 ? nights14 : nights30);
 
-      if (revChart) {
+      fillSeries(dailyValues, labels, rev, value => cedis.format(value));
+      const zeroTotals = rev.length > 0 && rev.every(amount => amount === 0);
+      document.querySelector('.shift-zero').hidden = !zeroTotals;
+      document.getElementById('revChart').parentElement.hidden = zeroTotals;
+      currentNights = occCounts;
+      showRooms();
+      if (typeof Chart === 'undefined') {
+        document.querySelectorAll('.shift-chart').forEach(box => box.hidden = true);
+        dailyValues.open = roomValues.open = true;
+      } else if (revChart) {
         revChart.data.labels = labels; revChart.data.datasets[0].data = rev; revChart.update();
         occChart.data.labels = roomLabels; occChart.data.datasets[0].data = occCounts; occChart.update();
       } else {
@@ -359,8 +428,12 @@ $room_nights30 = $chartAdmin?_countBookedNightsByRoom($mysqli, $rooms_list, 30):
 
       const revenueTitle=document.getElementById('revTitle');if(revenueTitle)revenueTitle.textContent=`Daily Revenue (${n} days)`;
       const t = document.getElementById('occTitle'); if (t) t.textContent = `Booked Nights by Room (last ${n} days)`;
-      ['range7','range14','range30'].forEach(id => document.getElementById(id)?.classList.remove('active'));
-      document.getElementById(n===7?'range7':(n===14?'range14':'range30'))?.classList.add('active');
+      for (const days of allowedRanges) {
+        const button = document.getElementById('range'+days);
+        if (!button) continue;
+        button.classList.toggle('active', days===n);
+        button.setAttribute('aria-pressed',String(days===n));
+      }
     }
 
     document.getElementById('range7')?.addEventListener('click', ()=>render(7));
@@ -372,7 +445,6 @@ $room_nights30 = $chartAdmin?_countBookedNightsByRoom($mysqli, $rooms_list, 30):
     // Resize charts on orientation / layout changes
     let resizeTO; const onResize=()=>{ clearTimeout(resizeTO); resizeTO=setTimeout(()=>{ revChart?.resize(); occChart?.resize(); }, 120); };
     window.addEventListener('resize', onResize);
-    document.getElementById('btnSidebar')?.addEventListener('click', ()=> setTimeout(onResize, 260));
   })();
 </script>
 </body>

@@ -91,7 +91,14 @@ try{
 function finance_url(array $q=[]):string{return access_url('finance.php?'.http_build_query($q));}
 function fm(int|string $n):string{return '₵'.R::decimal((int)$n);}
 function ff(string $action,array $fields=[]):void{global $operationKey;foreach(['csrf'=>access_csrf(),'operation_key'=>$operationKey,'action'=>$action]+$fields as $key=>$value)echo '<input type="hidden" name="'.access_h($key).'" value="'.access_h($value).'">';}
-function fi(string $label,string $name,string $default='',string $type='text',bool $required=true):void{$value=($_SERVER['REQUEST_METHOD']==='POST'&&is_string($_POST[$name]??null))?$_POST[$name]:$default;echo '<label>'.access_h($label).($required?' *':'').'<input name="'.access_h($name).'" type="'.access_h($type).'" value="'.access_h($value).'" maxlength="500"'.($required?' required':'').'></label>';}
+function fi(string $label,string $name,string $default='',string $type='text',bool $required=true):void{
+    $value=($_SERVER['REQUEST_METHOD']==='POST'&&is_string($_POST[$name]??null))?$_POST[$name]:$default;
+    $inputMode=match($name){
+        'fee','amount','allowance','overtime','deductions','employer','advance' => ' inputmode="decimal"',
+        default => '',
+    };
+    echo '<label>'.access_h($label).($required?' *':'').'<input name="'.access_h($name).'" type="'.access_h($type).'" value="'.access_h($value).'" maxlength="500"'.($required?' required':'').$inputMode.'></label>';
+}
 function fu(string $label,bool $required=false):void{echo '<label>'.access_h($label).($required?' *':'').'<input type="file" name="evidence" accept=".pdf,.jpg,.jpeg,.png"'.($required?' required':'').'><small>PDF, JPEG or PNG · Maximum 2 MB. Private download only.</small></label>';}
 function fc(string $text,string $name):void{echo '<label class="finance-check"><input type="checkbox" name="'.access_h($name).'" value="1" required> '.access_h($text).'</label>';}
 function finance_action(string $label,string $form,int|string $id=0,string $type=''):void{global $page,$start;echo '<a class="finance-action" href="'.access_h(finance_url(['page'=>$page,'form'=>$form,'id'=>$id,'type'=>$type]+($page==='weekly'?['start'=>$start]:[]))).'#finance-action">'.access_h($label).'</a>';}

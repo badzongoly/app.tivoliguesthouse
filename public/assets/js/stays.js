@@ -107,6 +107,7 @@ form.addEventListener('change',()=>show(false));show(false);
     }));
     const search = panel.querySelector('[data-room-search]');
     const status = panel.querySelector('[data-room-search-status]');
+    const reset = panel.querySelector('[data-room-reset]');
     const render = () => {
         const terms = search.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
         let shown = 0;
@@ -115,17 +116,26 @@ form.addEventListener('change',()=>show(false));show(false);
             entry.room.hidden = !matchesStatus || !terms.every(term => entry.search.includes(term));
             if (!entry.room.hidden) shown++;
         }
-        status.textContent = terms.length || filter.value !== 'all' ? shown + ' matching room' + (shown===1?'':'s') : '';
+        const filtering = terms.length > 0 || filter.value !== 'all';
+        status.textContent = (filtering ? shown + ' of ' : '') + rooms.length + (rooms.length === 1 ? ' room' : ' rooms');
+        if (reset) reset.hidden = !filtering;
         empty.hidden = shown !== 0;
     };
     search.addEventListener('input', render);
     addEventListener('pageshow',render);
-    filter.addEventListener('change', () => {
+    const changeFilter = () => {
         const url = new URL(location.href);
         if (filter.value === 'all') url.searchParams.delete('preparation');
         else url.searchParams.set('preparation', filter.value);
         history.replaceState(history.state, '', url);
         render();
+    };
+    filter.addEventListener('change', changeFilter);
+    reset?.addEventListener('click', () => {
+        search.value = '';
+        filter.value = 'all';
+        changeFilter();
+        search.focus({preventScroll:true});
     });
     panel.addEventListener('submit', event => event.preventDefault());
     render();

@@ -57,6 +57,9 @@
             more.setAttribute('aria-expanded', 'true');
             openStrip = state;
         });
+        nav.addEventListener('focusout', event => {
+            if (openStrip === state && event.relatedTarget && !nav.contains(event.relatedTarget)) close();
+        });
         nav.addEventListener('keydown', event => {
             if (event.key !== 'Escape' || openStrip !== state) return;
             event.preventDefault();

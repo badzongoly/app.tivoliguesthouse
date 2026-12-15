@@ -16,8 +16,9 @@
 <?php else:?><p class="settings-help">You Can View These Settings But Cannot Change Them.</p><?php endif?>
 <section class="card"><h2>Manage Categories</h2>
 <p>Extras already assigned to an inactive category keep it until you change their category.</p>
+<div data-directory-search="Find an extra category" hidden></div>
 <?php foreach($list['entries'] as $name=>$active):?>
-    <details class="settings-entry" data-settings-entry>
+    <details data-directory-item class="settings-entry" data-settings-entry>
         <summary><?=access_h($name)?> · <?=$active?'Active':'Inactive'?></summary>
         <?php if($settingsCanEditOperations):?><form method="post" class="stay-form" data-settings-editor>
             <?php stay_fields('extra_categories',0,['category_revision'=>$list['revision'],'category_mode'=>'status','name'=>(string)$name]);
