@@ -562,3 +562,7 @@ The exact-target local reminder worker ran successfully with zero external deliv
 Implemented locally. The shared workspace stylesheet aligns filter controls and wraps actions on narrow screens. Audit, expense and stock-count templates group related controls. This presentation change needs no migration. Rollback consists of reverting the filter styles and those template edits together.
 
 Executed Chrome headless layout checks with temporary, synthetic form previews using the application stylesheets. All 26 layouts passed at 20 widths from 320 to 1440 pixels. PHP -n -l passed on the three edited templates. Field names, values, methods and button types matched the repository version. The checks cover layout and markup. Authenticated end-to-end workflows and production hosting were outside this check.
+
+### 17 December 2026 - Staff Chat
+
+Implemented one shared text conversation for active staff and enabled it on localhost. The menu shows unread activity. The service uses staff identity, duplicate-safe audited sends and private read positions. See the [verification and recovery record](changes/2026-12-17-staff-chat.md). Existing account, guest and financial data was preserved. No hosted deployment.

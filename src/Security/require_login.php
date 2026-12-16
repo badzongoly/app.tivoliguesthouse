@@ -1,7 +1,13 @@
 <?php
 require_once dirname(__DIR__,2).'/bootstrap/security.php';
 try {
-    access_session(); $user=access_current();
+    // Background chat refreshes and read acknowledgements must not extend an idle session.
+    $chatFeed = basename($_SERVER['SCRIPT_NAME'] ?? '') === 'staff-chat.php' && isset($_GET['feed']);
+    access_session(); $user=access_current(!$chatFeed);
+    if ($chatFeed && (!$user || $user['must_change_password'])) {
+        http_response_code($user ? 403 : 401);
+        exit('Staff sign-in required.');
+    }
     if (!$user) { header('Location: auth/login.php'); exit; }
     if ($user['must_change_password']) { header('Location: '.access_url('auth/change-password.php')); exit; }
     $endpoint = basename($_SERVER['SCRIPT_NAME'] ?? '');
@@ -13,7 +19,7 @@ try {
         'occupancy.php'=>(($_GET['section']??null)==='housekeeping'?null:'bookings.manage'),'guest-id.php','handover.php'=>'bookings.manage','dashboard.php'=>'dashboard.view','bookings.php','checkin.php','checkout.php'=>'bookings.manage',
         'rooms.php','fault-attachment.php'=>'rooms.manage','extras.php'=>'extras.manage','stock.php'=>'stock.manage',
         'extra_sales.php'=>'sales.view','reports.php','owner_reports.php'=>'reports.view','payments.php'=>'payments.view',
-        'reminders.php','owner-exceptions.php','financial-corrections.php','payroll.php','weekly-audits.php','housekeeping.php','stock-counts.php','stock-issues.php','purchases.php','finance.php','finance-evidence.php'=>null,'expenses.php'=>null,'admin_recovery.php'=>'recovery.manage',
+        'staff-chat.php','reminders.php','owner-exceptions.php','financial-corrections.php','payroll.php','weekly-audits.php','housekeeping.php','stock-counts.php','stock-issues.php','purchases.php','finance.php','finance-evidence.php'=>null,'expenses.php'=>null,'admin_recovery.php'=>'recovery.manage',
         'audit.php'=>'audit.view','users.php'=>null,'staff.php'=>null,'hr-settings.php','cleaning-settings.php'=>'hr.settings','hr-document.php'=>'hr.documents',
         default=>throw new RuntimeException('Unknown protected endpoint.')
     };
@@ -29,6 +35,10 @@ try {
         else (new \Tivoli\Service\FinanceService(access_service()))->permit((int)$user['id']);
     }
     elseif ($endpoint==='financial-corrections.php') { if(is_string($_GET['area']??null)&&$_GET['area']==='expenses')(new \Tivoli\Service\ExpenseCorrectionService(access_service()))->permit((int)$user['id']);else (new \Tivoli\Service\ReceiptCorrectionService(access_service()))->permit((int)$user['id']); }
+    elseif ($endpoint==='staff-chat.php') {
+        $chat = new \Tivoli\Service\StaffChatService(access_service(), $user);
+        $chat->permit();
+    }
     elseif ($endpoint==='reminders.php') { (new \Tivoli\Service\ReminderService(access_service(),null,access_config()))->permit((int)$user['id']); }
     elseif ($endpoint==='owner-exceptions.php') { (new \Tivoli\Service\OwnerExceptionService(access_service()))->permit((int)$user['id']); }
     elseif ($endpoint==='payroll.php') { (new \Tivoli\Service\PayrollService(access_service()))->permit((int)$user['id']); }

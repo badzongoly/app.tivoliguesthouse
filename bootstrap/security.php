@@ -65,7 +65,7 @@ function access_destroy_session(): void {
     }
     session_destroy();
 }
-function access_current(): ?array {
+function access_current(bool $touch = true): ?array {
     if (empty($_SESSION['user']['id'])) { return null; }
     $stored=$_SESSION['user'];
     require_once __DIR__.'/hr.php';
@@ -82,7 +82,7 @@ function access_current(): ?array {
         session_id(''); access_session();
         return null;
     }
-    $_SESSION['last_seen']=time();
+    if ($touch) $_SESSION['last_seen']=time();
     return $_SESSION['user']=access_service()->publicUser($user);
 }
 function access_home_path(array $user): string {

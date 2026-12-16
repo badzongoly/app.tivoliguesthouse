@@ -5,6 +5,7 @@ function workspace_context(array $actor): array {
     $pages=[
         'occupancy.php'=>[match($_GET['section'] ?? ''){'extras'=>'Extras & Stock','rooms','areas'=>'Property & Audits',default=>'Check-In & Occupancy'},'Guest details, bills and room readiness.'],'guest-id.php'=>['Guest identity','Private guest document.'],
         'handover.php'=>['Shift Handover','Open work, cash custody and recorded acknowledgements.'],
+        'staff-chat.php'=>['Staff Chat','A shared conversation for all staff.'],
         'staff.php'=>['Staff & HR','Your people and their employment records.'],
         'cleaning-settings.php'=>['Settings','Configure future checks and lists; retain completed records.'],
         'hr-settings.php'=>['Settings','HR lists and payment providers.'],
@@ -52,10 +53,20 @@ function workspace_context(array $actor): array {
             }
         }
     } catch(Throwable $unavailable) { /* A badge outage must not break a usable page. */ }
-    return ['actor'=>$actor,'page'=>$page,'title'=>$pages[$page][0] ?? 'Workspace','subtitle'=>$pages[$page][1] ?? '', 'permissions'=>$permissions,'roles'=>$roles,'pending'=>$pending,'locked'=>$locked];
+    $chatUnread = null;
+    if (!$locked && $permissions) {
+        try {
+            $chatMessages = new \Tivoli\Repository\StaffChatRepository($repo);
+            if ($chatMessages->installed() && $chatMessages->staffName((int)$actor['id'], (int)($actor['session_version'] ?? 0)) !== null) {
+                $chatUnread = $chatMessages->unread((int)$actor['id']);
+            }
+        } catch (Throwable $unavailable) { /* Chat may be installed independently of the workspace. */ }
+    }
+    return ['chatUnread'=>$chatUnread,'actor'=>$actor,'page'=>$page,'title'=>$pages[$page][0] ?? 'Workspace','subtitle'=>$pages[$page][1] ?? '', 'permissions'=>$permissions,'roles'=>$roles,'pending'=>$pending,'locked'=>$locked];
 }
 function workspace_icon(string $name): string {
     $paths=[
+      'chat'=>'M21 13a4 4 0 0 1-4 4H9l-6 4V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4ZM7 8h10M7 12h6',
       'today'=>'M3 10 12 3l9 7v11h-6v-7H9v7H3Z',
       'stays'=>'M3 21V5h18v16M7 9h3m4 0h3M7 13h3m4 0h3M10 21v-4h4v4',
       'rooms'=>'M3 21h18M6 21V3h12v18M14 12h1',
