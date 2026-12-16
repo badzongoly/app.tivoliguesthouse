@@ -2,33 +2,7 @@
 require_once dirname(__DIR__).'/src/Security/require_login.php';
 require_once dirname(__DIR__).'/bootstrap/app.php';
 
-// Create / Update
-if ($_SERVER['REQUEST_METHOD']==='POST') {
-  $id = (int)($_POST['id'] ?? 0);
-  $name = trim($_POST['name'] ?? '');
-  $type = trim($_POST['type'] ?? 'Standard');
-  $rate = (float)($_POST['rate'] ?? 0);
-  if ($name) {
-    if ($id>0) {
-      $st=$mysqli->prepare('UPDATE rooms SET name=?, type=?, rate=? WHERE id=?');
-      $st->bind_param('ssdi',$name,$type,$rate,$id); $st->execute();
-    } else {
-      $st=$mysqli->prepare('INSERT INTO rooms(name,type,rate) VALUES(?,?,?)');
-      $st->bind_param('ssd',$name,$type,$rate); $st->execute();
-    }
-  }
-  header('Location: rooms.php'); exit;
-}
-
-// Delete
-if (isset($_GET['delete'])) {
-  $rid = (int)$_GET['delete'];
-  $mysqli->query('DELETE FROM rooms WHERE id='.$rid);
-  header('Location: rooms.php'); exit;
-}
-
 $rooms = $mysqli->query('SELECT * FROM rooms ORDER BY name')->fetch_all(MYSQLI_ASSOC);
-$edit=null; if (isset($_GET['edit'])) { $id=(int)$_GET['edit']; $edit=$mysqli->query('SELECT * FROM rooms WHERE id='.$id)->fetch_assoc(); }
 ?>
 <!doctype html>
 <html lang="en">
@@ -36,7 +10,7 @@ $edit=null; if (isset($_GET['edit'])) { $id=(int)$_GET['edit']; $edit=$mysqli->q
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HotelPOS — Rooms</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
   <style>
     :root{
       --bg-page:#f7f8fb;          /* soft light background */
@@ -79,37 +53,12 @@ $edit=null; if (isset($_GET['edit'])) { $id=(int)$_GET['edit']; $edit=$mysqli->q
       </div>
 
       <div class="row g-3">
-        <div class="col-lg-5">
-          <div class="card p-3">
-            <h5 class="mb-3"><?php echo $edit?'Edit Room':'Add Room'; ?></h5>
-            <form method="post" class="row g-2">
-              <input type="hidden" name="id" value="<?php echo (int)($edit['id'] ?? 0); ?>">
-              <div class="col-6">
-                <label class="form-label">Name</label>
-                <input class="form-control" name="name" value="<?php echo htmlspecialchars($edit['name'] ?? ''); ?>" required>
-              </div>
-              <div class="col-3">
-                <label class="form-label">Type</label>
-                <select class="form-select" name="type">
-                  <?php $types=['Standard','Double','Queen','King','Suite']; foreach($types as $t): ?>
-                    <option <?php echo (($edit['type'] ?? '')===$t)?'selected':''; ?>><?php echo $t; ?></option>
-                  <?php endforeach; ?>
-                </select>
-              </div>
-              <div class="col-3">
-                <label class="form-label">Rate (₵)</label>
-                <input type="number" step="0.01" min="0" class="form-control" name="rate" value="<?php echo htmlspecialchars($edit['rate'] ?? '0'); ?>">
-              </div>
-              <div class="col-12 d-grid"><button class="btn btn-primary"><?php echo $edit?'Save Changes':'Add Room'; ?></button></div>
-            </form>
-          </div>
-        </div>
-        <div class="col-lg-7">
+        <div class="col-12">
           <div class="card p-3">
             <h5 class="mb-3">All Rooms</h5>
             <div class="table-responsive">
               <table class="table table-striped align-middle">
-                <thead><tr><th>Name</th><th>Type</th><th class="text-end">Rate</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
+                <thead><tr><th>Name</th><th>Type</th><th class="text-end">Rate</th><th>Status</th></tr></thead>
                 <tbody>
                   <?php foreach ($rooms as $r): ?>
                     <tr>
@@ -117,10 +66,7 @@ $edit=null; if (isset($_GET['edit'])) { $id=(int)$_GET['edit']; $edit=$mysqli->q
                       <td><?php echo htmlspecialchars($r['type']); ?></td>
                       <td class="text-end">₵<?php echo number_format($r['rate'],2); ?></td>
                       <td><span class="badge <?php echo $r['status']==='occupied'?'bg-danger':'bg-success'; ?>"><?php echo $r['status']; ?></span></td>
-                      <td class="text-end">
-                        <a class="btn btn-sm btn-outline-light" href="?edit=<?php echo $r['id']; ?>">Edit</a>
-                        <a class="btn btn-sm btn-outline-danger" href="?delete=<?php echo $r['id']; ?>" data-confirm="Delete this room?">Delete</a>
-                      </td>
+
                     </tr>
                   <?php endforeach; ?>
                 </tbody>

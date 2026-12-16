@@ -14,13 +14,12 @@ $outcomeLabel = static fn(array $event): string => match ($event['kind']) {
     },
 };
 ?>
-<?php if(!empty($weekly['departure_incidents'])):?><section class="card"><h2>Open Departure Incidents</h2><p><?=$weekly['departure_incidents']?> incident or collection follow-ups remain visible across review periods. <a href="<?=access_h(access_url('occupancy.php?section=departures'))?>">Review Open Cases</a></p></section><?php endif?>
-<?php if(isset($totals['stock_costing'])):$stockCost=$totals['stock_costing'];?><section class="card"><h2>Stock Cost Coverage</h2><p><?=$closed?'Retained Closed Snapshot':'Current Week Review'?> · <?=$stockCost['complete']?'Covered Stock Cost Result':'Incomplete / Partial Stock Cost Coverage'?></p><p>Recorded-Cost Result <?=access_h(fm($stockCost['recorded_profit']))?> · Linked Inventory Purchase Addback <?=access_h(fm($stockCost['acquisition']))?> · Consumed Stock Costs <?=access_h(fm(array_sum($stockCost['costs'])))?>.</p><p><?=$stockCost['complete']?'Stock Cost Management Profit':'Result Before Missing Costs / Partial Coverage'?> <?=access_h(fm($stockCost['before_unknown']))?>. Closing the cash review does not make unknown stock costs complete.</p><a href="<?=access_h(access_url('finance.php?page=profit&start='.$weekly['start']))?>#stock-costing">Open Stock Cost Review</a></section><?php endif?>
 <section class="card" id="weekly-totals" tabindex="-1">
     <form method="get" class="finance-inline">
         <input type="hidden" name="page" value="weekly">
         <label>Week Starting Monday <input type="date" name="start" required value="<?=access_h($weekly['start'])?>" max="<?=access_h($s->priorWeekStart())?>"></label>
         <button>Review Week</button>
+        <?php if($weekly['start']!==$s->priorWeekStart()):?><a href="<?=access_h(finance_url(['page'=>'weekly']))?>#weekly-totals">Previous completed week</a><?php endif?>
     </form>
     <h2><?=access_h(display_date($weekly['start']).' – '.display_date($weekly['end']))?> · <?=access_h($closed?$outcomeLabel($closed):'Week Open')?></h2>
     <nav class="app-section-nav" aria-label="Weekly review sections">
@@ -31,7 +30,7 @@ $outcomeLabel = static fn(array $event): string => match ($event['kind']) {
     </nav>
     <?php if (isset($totals['receipts'],$totals['refunds'],$totals['expenses'])): ?>
     <div class="finance-scroll">
-        <table><tbody>
+        <table class="weekly-receipt-totals"><tbody>
             <?php foreach (['Cash Receipts'=>$totals['receipts']['cash']??0,'MoMo Receipts'=>$totals['receipts']['momo']??0] as $label=>$amount): ?>
                 <tr><th scope="row"><?=access_h($label)?></th><td><?=access_h(fm($amount))?></td></tr>
             <?php endforeach ?>
@@ -52,6 +51,8 @@ $outcomeLabel = static fn(array $event): string => match ($event['kind']) {
     <?php else: ?><p>This legacy review has no retained figures to display here.</p><?php endif ?>
 </section>
 
+<?php if(!empty($weekly['departure_incidents'])):?><section class="card"><h2>Open Departure Incidents</h2><p><?=$weekly['departure_incidents']?> incident or collection follow-ups remain visible across review periods. <a href="<?=access_h(access_url('occupancy.php?section=departures'))?>">Review Open Cases</a></p></section><?php endif?>
+<?php if(isset($totals['stock_costing'])):$stockCost=$totals['stock_costing'];?><section class="card"><h2>Stock Cost Coverage</h2><p><?=$closed?'Retained Closed Snapshot':'Current Week Review'?> · <?=$stockCost['complete']?'Covered Stock Cost Result':'Incomplete / Partial Stock Cost Coverage'?></p><p>Recorded-Cost Result <?=access_h(fm($stockCost['recorded_profit']))?> · Linked Inventory Purchase Addback <?=access_h(fm($stockCost['acquisition']))?> · Consumed Stock Costs <?=access_h(fm(array_sum($stockCost['costs'])))?>.</p><p><?=$stockCost['complete']?'Stock Cost Management Profit':'Result Before Missing Costs / Partial Coverage'?> <?=access_h(fm($stockCost['before_unknown']))?>. Closing the cash review does not make unknown stock costs complete.</p><a href="<?=access_h(access_url('finance.php?page=profit&start='.$weekly['start']))?>#stock-costing">Open Stock Cost Review</a></section><?php endif?>
 <section class="card" id="weekly-exceptions" tabindex="-1">
     <h2><?=$closed?'Carried Exceptions':'Exceptions and Follow-Up'?></h2>
     <?php if (!$closed): ?>
@@ -62,7 +63,8 @@ $outcomeLabel = static fn(array $event): string => match ($event['kind']) {
                 <li><a href="<?=access_h(finance_url(['page'=>'discrepancies','id'=>$difference['case_id']]))?>#discrepancy-action">Review Difference #<?=(int)$difference['case_id']?></a></li>
             <?php endforeach ?></ul>
         <?php endif ?>
-        <?php if ($cashAtClose['outstanding']>0): ?>
+        <?php if ($cashAtClose===null): ?><p>Cash deposit totals are unavailable for this review. Check the deposit records before deciding whether to lock the week.</p>
+        <?php elseif ($cashAtClose['outstanding']>0): ?>
             <p>Confirm the outstanding deposits for this week before locking. <a href="<?=access_h(finance_url(['page'=>'deposits']))?>">Review Cash Deposits</a></p>
         <?php endif ?>
         <?php if ($weekly['pendingRequests']): ?>
@@ -100,8 +102,8 @@ $outcomeLabel = static fn(array $event): string => match ($event['kind']) {
                 <?php endif ?>
             </details>
         <?php endforeach ?>
-    <?php elseif ($closed || (!$weekly['momoDifferences'] && !$cashAtClose['outstanding'] && !$weekly['pendingRequests'])): ?>
-        <p><?=$closed?'No expenses were carried by this review.':'No open exceptions were found for this week.'?></p>
+    <?php elseif ($closed || ($cashAtClose!==null && !$weekly['momoDifferences'] && !$cashAtClose['outstanding'] && !$weekly['pendingRequests'])): ?>
+        <p><?=$closed?'No expenses were carried by this review.':'No pending expense submissions, reported MoMo differences, outstanding deposits or pending provider or payroll requests in this review.'?></p>
     <?php endif ?>
 </section>
 

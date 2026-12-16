@@ -2,36 +2,7 @@
 require_once dirname(__DIR__).'/src/Security/require_login.php';
 require_once dirname(__DIR__).'/bootstrap/app.php';
 
-// Create / Update extra
-if ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action'] ?? '')==='save') {
-  $id = (int)($_POST['id'] ?? 0);
-  $name = trim($_POST['name'] ?? '');
-  $price = (float)($_POST['price'] ?? 0);
-  $active = isset($_POST['active']) ? 1 : 0;
-  if ($name !== '') {
-    if ($id > 0) {
-      $st = $mysqli->prepare('UPDATE extras SET name=?, price=?, active=? WHERE id=?');
-      $st->bind_param('sdii', $name, $price, $active, $id);
-      $st->execute();
-    } else {
-      $st = $mysqli->prepare('INSERT INTO extras(name, price, active, stock_qty)
-VALUES (?, ?, ?, 0)');
-      $st->bind_param('sdi', $name, $price, $active);
-      $st->execute();
-    }
-  }
-  header('Location: extras.php'); exit;
-}
-
-// Delete extra
-if (isset($_GET['delete'])) {
-  $rid = (int)$_GET['delete'];
-  $mysqli->query('DELETE FROM extras WHERE id='.$rid);
-  header('Location: extras.php'); exit;
-}
-
 // Edit state
-$edit = null; if (isset($_GET['edit'])) { $id=(int)$_GET['edit']; $edit=$mysqli->query('SELECT * FROM extras WHERE id='.$id)->fetch_assoc(); }
 
 // Fetch list
 $extras = $mysqli->query('SELECT * FROM extras ORDER BY active DESC, name ASC')->fetch_all(MYSQLI_ASSOC);
@@ -42,7 +13,7 @@ $extras = $mysqli->query('SELECT * FROM extras ORDER BY active DESC, name ASC')-
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HotelPOS — Extras</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
   <style>
     :root{
       --bg-page:#f7f8fb;          /* soft light background */
@@ -104,7 +75,7 @@ $extras = $mysqli->query('SELECT * FROM extras ORDER BY active DESC, name ASC')-
 <body class="app-page">
   <?php include dirname(__DIR__).'/templates/partials/sidebar.php'; ?>
     <!-- Mobile sidebar toggle -->
-  
+
   <div class="content">
     <?php include dirname(__DIR__).'/templates/partials/navtop.php'; ?>
     <main id="workspace-main" tabindex="-1" class="container py-4">
@@ -117,43 +88,14 @@ $extras = $mysqli->query('SELECT * FROM extras ORDER BY active DESC, name ASC')-
       </div>
 
       <div class="row g-3">
-        <div class="col-lg-5">
-          <div class="card p-3">
-            <h5 class="mb-3"><?php echo $edit ? 'Edit Extra' : 'Add Extra'; ?></h5>
-            <form method="post" class="row g-2">
-              <input type="hidden" name="action" value="save">
-              <input type="hidden" name="id" value="<?php echo (int)($edit['id'] ?? 0); ?>">
-              <div class="col-12">
-                <label class="form-label">Name</label>
-                <input class="form-control" name="name" value="<?php echo htmlspecialchars($edit['name'] ?? ''); ?>" required>
-              </div>
-              <div class="col-6">
-                <label class="form-label">Price (₵)</label>
-                <input type="number" step="0.01" min="0" class="form-control" name="price" value="<?php echo htmlspecialchars(isset($edit['price']) ? number_format((float)$edit['price'],2,'.','') : '0.00'); ?>">
-              </div>
-              <div class="col-6 d-flex align-items-end">
-                <div class="form-check">
-                  <input class="form-check-input" type="checkbox" name="active" id="active" <?php echo ((int)($edit['active'] ?? 1)) ? 'checked' : ''; ?>>
-                  <label class="form-check-label" for="active">Active</label>
-                </div>
-              </div>
-              <div class="col-12 d-grid">
-                <button type="submit" class="btn btn-primary"><?php echo $edit ? 'Save Changes' : 'Add Extra'; ?></button>
-                <?php if ($edit): ?>
-                  <a class="btn btn-outline-secondary mt-2" href="extras.php">Cancel</a>
-                <?php endif; ?>
-              </div>
-            </form>
-          </div>
-        </div>
-        <div class="col-lg-7">
+        <div class="col-12">
           <div class="card p-3">
             <div class="d-flex justify-content-between align-items-center mb-2">
               <h5 class="m-0">All Extras</h5>
             </div>
             <div class="table-responsive">
               <table class="table table-striped align-middle">
-                <thead><tr><th>Name</th><th class="text-end">Price</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
+                <thead><tr><th>Name</th><th class="text-end">Price</th><th>Status</th></tr></thead>
                 <tbody>
                   <?php foreach ($extras as $x): ?>
                     <tr>
@@ -162,10 +104,7 @@ $extras = $mysqli->query('SELECT * FROM extras ORDER BY active DESC, name ASC')-
                       <td>
                         <span class="badge <?php echo $x['active']? 'text-bg-success' : 'text-bg-secondary'; ?>"><?php echo $x['active']? 'active' : 'inactive'; ?></span>
                       </td>
-                      <td class="text-end">
-                        <a class="btn btn-sm btn-outline-light" href="?edit=<?php echo $x['id']; ?>">Edit</a>
-                        <a class="btn btn-sm btn-outline-danger" href="?delete=<?php echo $x['id']; ?>" data-confirm="Delete this item?">Delete</a>
-                      </td>
+
                     </tr>
                   <?php endforeach; ?>
                 </tbody>

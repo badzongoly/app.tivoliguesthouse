@@ -56,61 +56,14 @@ $paid_total = (float)($mysqli->query("SELECT COALESCE(SUM(amount),0) s FROM paym
 $grand_total = $room_total + $extras_total;
 $balance = max(0, $grand_total - $paid_total);
 
-$notice=''; $error='';
-if ($_SERVER['REQUEST_METHOD']==='POST' && $_POST['action']==='pay') {
-  $amount = (float)($_POST['amount'] ?? 0);
-  $method = $_POST['method'] ?? 'cash';
-  
-  if ($amount>0) {
-
-// Set timezone to UTC
-$date = new DateTime('now', new DateTimeZone('UTC'));
-$created_at = $date->format('Y-m-d H:i:s');
-
-$note = 'Checkout payment';
-
-// Always escape input to prevent SQL injection
-$booking_id = (int)$booking_id; // integer cast
-$method = $mysqli->real_escape_string($method);
-$amount = (float)$amount;
-$note = $mysqli->real_escape_string($note);
-$created_at = $mysqli->real_escape_string($created_at);
-
-// Build SQL string
- $sql = "
-    INSERT INTO payments (booking_id, method, amount, note, created_at)
-    VALUES ($booking_id, '$method', $amount, '$note', '$created_at')
-";
-
-// Execute query
-if ($mysqli->query($sql)) {
-   header("Location: checkout.php?booking_id={$booking_id}"); exit;
-} else {
-    echo "Error: " . $mysqli->error;
-}
-    
-  } else { $error='Enter a valid amount'; }
-}
-
-if ($_SERVER['REQUEST_METHOD']==='POST' && $_POST['action']==='confirm_checkout') {
-  if ($balance>0) { $error='Please settle outstanding balance before checkout.'; }
-  else {
-    $mysqli->query("UPDATE bookings SET status='checked_out', checkout_at=NOW() WHERE id={$booking_id}");
-    $mysqli->query("UPDATE rooms SET status='vacant' WHERE id=".(int)$bk['room_id']);
-    $notice='Checkout completed. Room freed.';
-  }
-}
-
-$date = new DateTime('now', new DateTimeZone('UTC'));
-$created_at = $date->format('Y-m-d H:i:s');
 ?>
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HotelPOS — Check-Out</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <title>Tivoli Guesthouse — Bill Summary</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
   <style>
     :root{
       --bg-page:#f7f8fb;          /* soft light background */
@@ -165,15 +118,13 @@ $created_at = $date->format('Y-m-d H:i:s');
     <?php include dirname(__DIR__).'/templates/partials/navtop.php'; ?>
     <main id="workspace-main" tabindex="-1" class="container py-4">
       <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-        <h3 class="m-0">Check-Out — Room <?php echo htmlspecialchars($bk['room_name']); ?></h3>
+        <h3 class="m-0">Bill Summary — Room <?php echo htmlspecialchars($bk['room_name']); ?></h3>
         <a class="btn btn-outline-light" href="bookings.php">Back to Rooms</a>
       </div>
 
-      <?php if (!empty($error)): ?><div class="alert alert-danger"><?php echo htmlspecialchars($error); ?></div><?php endif; ?>
-      <?php if (!empty($notice)): ?><div class="alert alert-success"><?php echo htmlspecialchars($notice); ?></div><?php endif; ?>
 
       <div class="row g-3 align-items-stretch">
-        <div class="col-12 col-lg-6">
+        <div class="col-12">
           <div class="card p-3 h-100">
             <h5 class="mb-2">Bill Summary</h5>
             <ul class="list-group list-group-flush">
@@ -183,39 +134,6 @@ $created_at = $date->format('Y-m-d H:i:s');
               <li class="list-group-item d-flex justify-content-between align-items-center"><span>Paid</span><strong>₵<?php echo number_format($paid_total,2); ?></strong></li>
               <li class="list-group-item d-flex justify-content-between align-items-center"><span>Balance</span><strong class="<?php echo $balance>0?'text-danger':'text-success'; ?>">₵<?php echo number_format($balance,2); ?></strong></li>
             </ul>
-          </div>
-        </div>
-        <div class="col-12 col-lg-6">
-          <div class="card p-3 h-100">
-            <h5 class="mb-2">Take Payment</h5>
-            <form method="post" class="row g-2">
-              <input type="hidden" name="action" value="pay">
-              <div class="col-12 col-sm-6">
-                <label class="form-label">Amount</label>
-                <input type="number" step="0.01" min="0" class="form-control" name="amount" value="<?php echo number_format($balance,2,'.',''); ?>">
-              </div>
-              <div class="col-12 col-sm-6">
-                <label class="form-label">Method</label>
-                <select class="form-select" name="method">
-                  <option value="cash">Cash</option>
-                  <option value="momo">MoMo</option>
-                  <option value="card">Card</option>
-                </select>
-              </div>
-              <div class="col-12 d-grid">
-                <button class="btn btn-outline-light">Record Payment</button>
-              </div>
-            </form>
-          </div>
-          <div class="card p-3 mt-3">
-            <h5 class="mb-2">Finalize Checkout</h5>
-            <form method="post" class="d-flex flex-wrap gap-2">
-              <input type="hidden" name="action" value="confirm_checkout">
-              <button class="btn btn-danger flex-grow-1" <?php echo $balance>0?'disabled':''; ?>>Confirm & Free Room</button>
-            </form>
-            <?php if ($balance>0): ?>
-              <div class="small text-secondary mt-2">Settle outstanding balance to enable checkout.</div>
-            <?php endif; ?>
           </div>
         </div>
       </div>

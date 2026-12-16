@@ -1,5 +1,7 @@
 <?php
 use Tivoli\Domain\Stay\StayRules as R;
+$costSearch=is_string($_GET['costing_search']??null)?$_GET['costing_search']:'';
+$costContext=['page'=>'profit','period'=>$period,'start'=>$start,'costing_search'=>$costSearch];
 // Cost controls are part of the owner's existing Profit Review, not a second stock entry form.
 ?>
 <section class="card" id="stock-costing" tabindex="-1">
@@ -17,9 +19,12 @@ use Tivoli\Domain\Stay\StayRules as R;
 <p>Opening stock is carried forward, not bought again. Purchase costs are added back once and replaced with stock consumed. Buying stock and paying the supplier are separate actions. This remains a management estimate; the existing room-revenue and other-cost limits still apply.</p>
 <p>Supported inventory value through <?=access_h(display_date($data['end']))?>: <strong><?=access_h(fm($costing['inventory']))?></strong> · <?=(int)$costing['inventory_unknown']?> items have unknown carrying value. Closed snapshots retain the figures and coverage recorded when reviewed.</p>
 <?php endif?><h3>Current Item Setup</h3><p>The list below shows current stock cost setup, separate from any historical snapshot above.</p>
-<form method="get" class="finance-inline"><input type="hidden" name="page" value="profit"><label>Find Stock Item<input name="costing_search" maxlength="120" value="<?=access_h(is_string($_GET['costing_search']??null)?$_GET['costing_search']:'')?>"></label><button>Find Item</button><small>Showing up to 50 items.</small></form>
+<form method="get" action="<?=access_h(access_url('finance.php'))?>#stock-costing" class="finance-inline"><input type="hidden" name="page" value="profit">
+<input type="hidden" name="period" value="<?=access_h($period)?>"><input type="hidden" name="start" value="<?=access_h($start)?>"><label>Find Stock Item<input name="costing_search" maxlength="120" value="<?=access_h($costSearch)?>"></label><button>Find Item</button><small>Showing up to 50 items.</small></form>
 <div class="finance-scroll"><table><thead><tr><th>Stock Item</th><th>Opening / Coverage</th><th>Carrying Value</th><th>Action</th></tr></thead><tbody>
-<?php foreach($costingRows as $row):$state=$row['state'];?><tr><td><?=access_h($row['item']['name'])?></td><td><?=$row['opening']?($row['supported']&&$state['unknown']===0?'Supported Sources':'Needs Source Review'):'Opening Needed'?></td><td><?=!$state||$state['value']===null?'Unknown':access_h(fm($state['value']))?></td><td><a class="finance-action" href="<?=access_h(access_url('finance.php?page=profit&costing_id='.(int)$row['item']['id']))?>#costing-action"><?=$row['opening']?'Review Costs':'Set Opening Cost'?></a></td></tr><?php endforeach?>
+<?php if(!$costingRows):?><tr><td colspan="4"><?=$costSearch!==''?'No stock items match this search.':'No stock items are available for cost setup.'?>
+<?php if($costSearch!==''):?><a href="<?=access_h(finance_url(array_replace($costContext,['costing_search'=>''])))?>#stock-costing">Clear search</a><?php endif?></td></tr><?php endif?>
+<?php foreach($costingRows as $row):$state=$row['state'];?><tr><td><?=access_h($row['item']['name'])?></td><td><?=$row['opening']?($row['supported']&&$state['unknown']===0?'Supported Sources':'Needs Source Review'):'Opening Needed'?></td><td><?=!$state||$state['value']===null?'Unknown':access_h(fm($state['value']))?></td><td><a class="finance-action" href="<?=access_h(finance_url($costContext+['costing_id'=>(int)$row['item']['id']]))?>#costing-action"><?=$row['opening']?'Review Costs':'Set Opening Cost'?></a></td></tr><?php endforeach?>
 </tbody></table></div>
 <p><a href="<?=access_h(access_url('stock-counts.php'))?>">Open Existing Stock Counts</a> · <a href="<?=access_h(access_url('purchases.php'))?>">Purchase Requests</a> · <a href="<?=access_h(access_url('financial-corrections.php?area=purchases'))?>">Purchase Corrections</a> · <a href="<?=access_h(access_url('stock-issues.php'))?>">Non-Sale Issues</a></p>
 </section>
@@ -38,7 +43,7 @@ use Tivoli\Domain\Stay\StayRules as R;
 <label class="stay-wide">Opening Evidence / Comment *<textarea name="evidence" rows="3" maxlength="2000" required></textarea></label>
 <details><summary>Link an Existing Accepted Purchase (Optional)</summary><label>Purchase Number<input type="number" name="purchase_id" min="1"><small>Only when this purchase supports the entire opening quantity and total. Do not guess a historical allocation.</small></label></details>
 <label class="finance-check"><input type="checkbox" name="verified" value="1" required> I verified the approved count and the supported opening cost, or confirmed that its cost is unknown.</label>
-</div><div class="finance-inline"><button><?=$opening?'Record Reviewed Evidence':'Start Costing for This Item'?></button><a class="button secondary" href="<?=access_h(access_url('finance.php?page=profit'))?>#stock-costing">Cancel</a></div>
+</div><div class="finance-inline"><button><?=$opening?'Record Reviewed Evidence':'Start Costing for This Item'?></button><a class="button secondary" href="<?=access_h(finance_url($costContext))?>#stock-costing">Cancel</a></div>
 </form><?php endif?>
 <?php if($opening):?><details><summary>Cost History</summary><div class="finance-scroll"><table><thead><tr><th>Event</th><th>Recorded</th><th>Source / Evidence</th></tr></thead><tbody><?php foreach(array_reverse($selectedCost['history']) as $event):?><tr><td>#<?=(int)$event['id']?> · <?=access_h(ucwords(str_replace(['ic_','_'],['',' '],$event['kind'])))?></td><td><?=access_h(display_date($event['created_at']))?> UTC</td><td><?=access_h($event['data']['evidence']??$event['data']['identity']??'Retained Valuation Snapshot')?><?php if($event['kind']==='ic_valued'):?> · Consumed Cost Change <?=access_h(fm(array_sum($event['data']['cost_delta'])))?><?php endif?></td></tr><?php endforeach?></tbody></table></div></details><?php endif?>
 </section><script>document.getElementById('costing-action')?.focus({preventScroll:true});document.getElementById('costing-action')?.scrollIntoView({block:'start'});</script>

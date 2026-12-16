@@ -199,11 +199,11 @@ $qs = $_GET; unset($qs['export']); $qs_str = http_build_query($qs);
               </div>
               <div class="mt-3 d-flex gap-2">
                 <?php if ($r['status']==='vacant'): ?>
-                  <a class="btn btn-primary w-50" href="checkin.php?room_id=<?php echo $r['id']; ?>">Check-In</a>
+                  <a class="btn btn-primary w-50" href="checkin.php?room_id=<?php echo $r['id']; ?>">View Room</a>
                 <?php else: ?>
-                  <a class="btn btn-outline-light w-50" href="checkin.php?room_id=<?php echo $r['id']; ?>">View</a>
+                  <a class="btn btn-outline-light w-50" href="checkin.php?room_id=<?php echo $r['id']; ?>">View Room</a>
                   <?php if ($booking_id): ?>
-                    <a class="btn btn-danger w-50" href="checkout.php?booking_id=<?php echo $booking_id; ?>">Check-Out</a>
+                    <a class="btn btn-danger w-50" href="checkout.php?booking_id=<?php echo $booking_id; ?>">View Bill</a>
                   <?php endif; ?>
                 <?php endif; ?>
               </div>

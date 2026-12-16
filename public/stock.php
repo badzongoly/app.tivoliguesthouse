@@ -8,55 +8,8 @@ try {
   require_db_table($mysqli, 'stock_movements');
 } catch (Throwable $e) {
   http_response_code(500);
-  echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Database setup required</title>';
-  echo '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"></head>';
-  echo '<body class="bg-light"><div class="container py-5"><div class="alert alert-danger"><h3 class="mb-3">Database setup required</h3><p>' . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8') . '</p><p>This page cannot run until the MySQL schema has been imported and the app user has the required table permissions.</p></div></div></body></html>';
+  echo 'Stock records are temporarily unavailable. Contact your administrator.';
   exit;
-}
-
-$notice = '';
-$error = '';
-
-// ----------------------
-// Stock in action
-// ----------------------
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'stock_in') {
-  $extra_id   = (int)($_POST['extra_id'] ?? 0);
-  $qty        = (float)($_POST['qty'] ?? 0);
-  $unit_cost  = ($_POST['unit_cost'] ?? '') === '' ? null : (float)$_POST['unit_cost'];
-  $note       = trim($_POST['note'] ?? '');
-  $created_by = (int)($user['id'] ?? 0);
-
-  if ($extra_id <= 0) {
-    $error = 'Please select an extra.';
-  } elseif ($qty <= 0) {
-    $error = 'Quantity must be greater than zero.';
-  } else {
-    $mysqli->begin_transaction();
-    try {
-      $up = $mysqli->prepare("UPDATE extras SET stock_qty = stock_qty + ? WHERE id = ?");
-      $up->bind_param('di', $qty, $extra_id);
-      $up->execute();
-
-      $mv = $mysqli->prepare("INSERT INTO stock_movements(extra_id,movement_type,qty,unit_cost,note,ref_type,ref_id,created_by) VALUES(?,?,?,?,?,?,?,?)");
-      $movement_type = 'in';
-      $ref_type = 'stock_in';
-      $ref_id = null;
-      $mv->bind_param('isddssii', $extra_id, $movement_type, $qty, $unit_cost, $note, $ref_type, $ref_id, $created_by);
-      $mv->execute();
-
-      $mysqli->commit();
-      header('Location: stock.php?ok=1');
-      exit;
-    } catch (Throwable $t) {
-      $mysqli->rollback();
-      $error = 'Unable to save stock entry.';
-    }
-  }
-}
-
-if (isset($_GET['ok'])) {
-  $notice = 'Stock added successfully.';
 }
 
 // ----------------------
@@ -121,7 +74,7 @@ $qs_str = http_build_query($qs);
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HotelPOS — Stock In</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
   <style>
     :root{--bg-page:#f7f8fb;--bg-surface:#ffffff;--line:#e5e7eb;--text:#0f172a;--muted:#475569;--sidebar-w:260px;}
     body { background:var(--bg-page); color:var(--text); }
@@ -152,46 +105,9 @@ $qs_str = http_build_query($qs);
       <h1>Extras &amp; Stock</h1>
       <?php require dirname(__DIR__).'/templates/partials/extras-nav.php'; ?>
 
-      <?php if ($error): ?><div class="alert alert-danger"><?php echo htmlspecialchars($error); ?></div><?php endif; ?>
-      <?php if ($notice): ?><div class="alert alert-success"><?php echo htmlspecialchars($notice); ?></div><?php endif; ?>
 
       <div class="row g-3 mb-3">
-        <div class="col-12 col-lg-5">
-          <div class="card p-3 h-100">
-            <h5 class="mb-3">Add Stock</h5>
-            <form method="post" class="row g-2">
-              <input type="hidden" name="action" value="stock_in">
-              <div class="col-12">
-                <label class="form-label">Extra</label>
-                <select class="form-select" name="extra_id" required>
-                  <option value="">Select extra…</option>
-                  <?php foreach ($extras as $e): ?>
-                    <option value="<?php echo (int)$e['id']; ?>">
-                      <?php echo htmlspecialchars($e['name']); ?> (In stock: <?php echo rtrim(rtrim(number_format((float)$e['stock_qty'],2), '0'), '.'); ?>)
-                    </option>
-                  <?php endforeach; ?>
-                </select>
-              </div>
-              <div class="col-6">
-                <label class="form-label">Quantity In</label>
-                <input type="number" step="0.01" min="0.01" class="form-control" name="qty" required>
-              </div>
-              <div class="col-6">
-                <label class="form-label">Unit Cost</label>
-                <input type="number" step="0.01" min="0" class="form-control" name="unit_cost" placeholder="Optional">
-              </div>
-              <div class="col-12">
-                <label class="form-label">Note</label>
-                <input class="form-control" name="note" placeholder="Supplier, batch, invoice ref...">
-              </div>
-              <div class="col-12 d-grid">
-                <button class="btn btn-primary">Save Stock In</button>
-              </div>
-            </form>
-          </div>
-        </div>
-
-        <div class="col-12 col-lg-7">
+        <div class="col-12">
           <div class="row g-3 h-100">
             <div class="col-12 col-md-4">
               <div class="card p-3 h-100">
