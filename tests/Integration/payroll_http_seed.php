@@ -5,7 +5,7 @@ if((int)$r->run('SELECT @@port')->fetchColumn()!==3307||$r->run('SELECT DATABASE
 $owner=(int)$r->run("SELECT id FROM users WHERE email='admin@example.invalid'")->fetchColumn();$tag=bin2hex(random_bytes(5));$users=[];
 foreach(['employee'=>'clerk','other'=>'clerk','admin'=>'admin'] as $k=>$role){
  $email='payroll-'.$k.'-'.$tag.'@example.invalid';$r->run('INSERT INTO users(name,email,password_hash,role) VALUES(?,?,?,?)',['Synthetic Payroll '.$k,$email,password_hash('Synthetic Payroll Passphrase 123!',PASSWORD_BCRYPT),$role]);$id=(int)$r->db->lastInsertId();
- $r->run('INSERT INTO security_accounts(user_id,must_change_password) VALUES(?,0)',[$id]);$r->run('INSERT INTO security_user_roles SELECT ?,id FROM security_roles WHERE name=?',[$id,$role]);$users[$k]=compact('id','email');
+ $r->run('INSERT INTO security_accounts(user_id,must_change_password) VALUES(?,0)',[$id]);$r->run('INSERT INTO security_user_roles(user_id,role_id) SELECT ?,id FROM security_roles WHERE name=?',[$id,$role]);$users[$k]=compact('id','email');
 }
 $provider=(int)$r->run("SELECT id FROM hr_catalogue WHERE group_name='momo' AND active=1 LIMIT 1")->fetchColumn();
 if(!$provider){$r->run("INSERT INTO hr_catalogue(group_name,name,active) VALUES('momo','Synthetic Payroll MoMo',1)");$provider=(int)$r->db->lastInsertId();}

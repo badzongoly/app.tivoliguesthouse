@@ -1,6 +1,7 @@
 import urllib.request,urllib.parse,urllib.error,http.cookiejar,re,html,secrets,json,subprocess
 BASE='http://127.0.0.1:8099'
-ROOT='C:/xampp/htdocs/app.tivoliguesthouse'
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[2]
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*args,**kwargs):return None
 class Browser:
@@ -27,9 +28,20 @@ code,_,body=b.request('/finance.php?page=profit');check(code==200 and 'Stock Cos
 check('Recorded-Cost Result' in body and 'Incomplete' in body,'legacy recorded result and incomplete coverage disclosed')
 check('Stock Costing' in b.request('/occupancy.php?section=extras')[2],'owner costing link reuses Extras and Stock navigation')
 check(b.request('/finance.php?page=profit',{'action':'costing_start','operation_key':secrets.token_hex(16),'extra_id':'1'})[0]==403,'costing POST requires CSRF')
-seed=__import__('pathlib').Path(ROOT)/'tests/Integration/stock_costing_http_seed.php'
+seed=ROOT/'tests/Integration/stock_costing_http_seed.php'
 run=subprocess.run(['C:/xampp/php/php.exe',str(seed)],cwd=ROOT,capture_output=True,text=True,encoding='utf-8',check=True);fixture=json.loads(run.stdout)
-path='/finance.php?page=profit&costing_id='+str(fixture['extra'])
+context={'page':'profit','period':'month','start':'2024-01-01','costing_search':fixture['name']}
+search='/finance.php?'+urllib.parse.urlencode(context)
+def links(markup, label):
+ return [urllib.parse.parse_qs(urllib.parse.urlsplit(html.unescape(url)).query)
+         for url in re.findall(r'href="([^"]+)">'+re.escape(label)+'</a>',markup)]
+def retains(query):
+ return all(query.get(k)==[v] for k,v in context.items())
+choices=links(b.request(search)[2],'Set Opening Cost')
+check(any(retains(q) and q.get('costing_id')==[str(fixture['extra'])] for q in choices),'Item action keeps the search and reporting period')
+path=search+'&costing_id='+str(fixture['extra'])
+check(any(retains(q) and 'costing_id' not in q for q in links(b.request(path)[2],'Cancel')),'Cancel returns to the same filtered item list')
+check(bool(links(b.request(search+'-missing-item')[2],'Clear search')),'An empty result offers Clear search')
 def fields(body,action):
  for form in re.findall(r'<form\b[^>]*>(.*?)</form>',body,re.S):
   if f'name="action" value="{action}"' in form:

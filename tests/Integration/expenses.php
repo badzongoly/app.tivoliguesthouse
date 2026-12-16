@@ -22,9 +22,15 @@ $replay=$s->submit($clerk,$base,$key);assertExpense($replay['id']===$submitted['
 rejectsExpense(fn()=>$s->submit($clerk,[...$base,'amount'=>'0.11'],$key),'same submission key with changed payload rejected');
 assertExpense(count($s->repo->submissions($other,false))===0,'clerk cannot see another clerk submissions');
 rejectsExpense(fn()=>$s->review($clerk,$submitted['id'],'approved','Forged clerk approval'),'clerk cannot approve own submission');
-$privilege=(int)$r->run("SELECT id FROM security_privileges WHERE code='expenses.approve'")->fetchColumn();$clerkRole=(int)$r->run("SELECT id FROM security_roles WHERE name='clerk'")->fetchColumn();
-$r->run('INSERT IGNORE INTO security_role_privileges(role_id,privilege_id) VALUES(?,?)',[$clerkRole,$privilege]);
-try{rejectsExpense(fn()=>$s->review($other,$submitted['id'],'approved','Forged clerk reviewer'),'approval privilege alone cannot bypass admin requirement');}finally{$r->run('DELETE FROM security_role_privileges WHERE role_id=? AND privilege_id=?',[$clerkRole,$privilege]);}
+$privilege=(int)$r->run("SELECT id FROM security_privileges WHERE code='expenses.approve'")->fetchColumn();
+$r->run('INSERT INTO security_roles(name,description) VALUES(?,?)',['expense-review-'.$tag,'Synthetic expense approval privilege']);
+$reviewRole=(int)$r->db->lastInsertId();
+$r->run('INSERT INTO security_role_privileges(role_id,privilege_id) VALUES(?,?)',[$reviewRole,$privilege]);
+$r->run('INSERT INTO security_user_roles(user_id,role_id) VALUES(?,?)',[$other,$reviewRole]);
+try{
+    assertExpense(in_array('expenses.approve',$r->privileges($other),true) && !$r->isAdmin($other),'test reviewer holds approval privilege without administrator role');
+    rejectsExpense(fn()=>$s->review($other,$submitted['id'],'approved','Forged clerk reviewer'),'approval privilege alone cannot bypass admin requirement');
+}finally{$r->run('UPDATE security_user_roles SET active=0 WHERE user_id=? AND role_id=?',[$other,$reviewRole]);}
 $approved=$s->review(1,$submitted['id'],'approved','Reviewed synthetic receipt');assertExpense($approved['status']==='approved' && $approved['expense_id']>0,'administrator approves into counted ledger');
 assertExpense($s->repo->approved($filters)['total']==='2.30','approved amount counted exactly once');
 assertExpense((int)$r->run('SELECT user_id FROM expenses WHERE id=?',[$approved['expense_id']])->fetchColumn()===$clerk,'posted expense retains original clerk attribution');
@@ -51,7 +57,7 @@ rejectsExpense(fn()=>$r->run('DELETE FROM expense_submissions WHERE id=?',[$subm
 $pending=$s->submit($clerk,[...$base,'amount'=>'9.99'],bin2hex(random_bytes(16)));
 rejectsExpense(fn()=>$r->run('UPDATE expense_submissions SET amount=? WHERE id=?',['1.00',$pending['id']]),'submitted amount cannot be silently changed');
 $adminRole=(int)$r->run("SELECT id FROM security_roles WHERE name='admin'")->fetchColumn();$r->run('INSERT INTO security_user_roles(user_id,role_id) VALUES(?,?)',[$clerk,$adminRole]);
-try{rejectsExpense(fn()=>$s->review($clerk,$pending['id'],'approved','Self approval after promotion'),'promoted requester still cannot approve own submission');}finally{$r->run('DELETE FROM security_user_roles WHERE user_id=? AND role_id=?',[$clerk,$adminRole]);}
+try{rejectsExpense(fn()=>$s->review($clerk,$pending['id'],'approved','Self approval after promotion'),'promoted requester still cannot approve own submission');}finally{$r->run('UPDATE security_user_roles SET active=0 WHERE user_id=? AND role_id=?',[$clerk,$adminRole]);}
 $before=(int)$r->run('SELECT COUNT(*) FROM expense_submissions')->fetchColumn();$ops=(int)$r->run('SELECT COUNT(*) FROM expense_operations')->fetchColumn();$total=$s->repo->approved($filters)['total'];
 $r->db->exec("CREATE TRIGGER expense_test_audit_failure BEFORE INSERT ON security_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic expense audit failure'");
 try{

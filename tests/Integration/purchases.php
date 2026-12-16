@@ -6,7 +6,7 @@ $n=0;$tag=bin2hex(random_bytes(7));$clock='2046-06-05 20:00:00';$owner=(int)$r->
 function pa(bool $ok,string $label):void{global $n;if(!$ok)throw new RuntimeException($label);$n++;echo "PASS $label\n";}
 function pd(callable $f,string $label):void{try{$f();}catch(Throwable $e){pa(true,$label);return;}throw new RuntimeException('Expected denial '.$label);}
 function pk():string{return bin2hex(random_bytes(16));}
-function pu(string $role='clerk'):int{global $r,$tag;$r->run('INSERT INTO users(name,email,password_hash,role) VALUES(?,?,?,?)',['Synthetic purchase '.$tag,pk().'@example.invalid',password_hash('Synthetic Purchase Passphrase 123!',PASSWORD_BCRYPT),$role]);$id=(int)$r->db->lastInsertId();$r->run('INSERT INTO security_accounts(user_id,must_change_password) VALUES(?,0)',[$id]);$r->run('INSERT INTO security_user_roles SELECT ?,id FROM security_roles WHERE name=?',[$id,$role]);return $id;}
+function pu(string $role='clerk'):int{global $r,$tag;$r->run('INSERT INTO users(name,email,password_hash,role) VALUES(?,?,?,?)',['Synthetic purchase '.$tag,pk().'@example.invalid',password_hash('Synthetic Purchase Passphrase 123!',PASSWORD_BCRYPT),$role]);$id=(int)$r->db->lastInsertId();$r->run('INSERT INTO security_accounts(user_id,must_change_password) VALUES(?,0)',[$id]);$r->run('INSERT INTO security_user_roles(user_id,role_id) SELECT ?,id FROM security_roles WHERE name=?',[$id,$role]);return $id;}
 $clerk=pu();$other=pu();$admin=pu('admin');$category=(int)$r->run('SELECT id FROM expense_categories WHERE active=1 ORDER BY id LIMIT 1')->fetchColumn();
 pa(class_exists(PurchaseService::class),'Approved purchase workflow exists');
 $p=new PurchaseService($a,$clock);$f=new FinanceService($a,$clock);

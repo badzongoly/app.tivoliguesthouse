@@ -79,6 +79,22 @@ with subprocess.Popen([PHP, '-S', f'127.0.0.1:{port}', '-t', 'public',
         assert request('/admin_recovery.php')[0] == 200
         assert request('/bookings.php?_test_no_stay_marker=1&export=csv')[0] == 200
 
+        status, _, overview = request('/bookings.php?_test_no_stay_marker=1')
+        assert status == 200 and 'View Room' in overview
+        for path, label in [('checkin.php?room_id=', 'Room Details'), ('checkout.php?booking_id=', 'Bill Summary')]:
+            link = re.search(re.escape(path) + r'(\d+)', overview)
+            assert link, 'The fixture needs an occupied room with a stay'
+            status, _, detail = request('/' + path + link[1] + '&_test_no_stay_marker=1')
+            main = re.search(r'<main\b[^>]*>(.*?)</main>', detail, re.I | re.S)
+            assert status == 200 and label in detail and main
+            assert not re.search(r'<form\b[^>]*method=["\']post["\']', main[1], re.I)
+
+        for route in ['rooms','extras','stock','admin_recovery']:
+            status, _, page = request(f'/{route}.php?_test_no_stay_marker=1')
+            main = re.search(r'<main\b[^>]*>(.*?)</main>', page, re.I | re.S)
+            assert status == 200 and main, route
+            assert not re.search(r'<form\b[^>]*method=["\']post["\']', main[1], re.I), route
+
         before, denials = evidence()
         probes = 0
         for suffix in ['', '&_test_no_stay_marker=1']:

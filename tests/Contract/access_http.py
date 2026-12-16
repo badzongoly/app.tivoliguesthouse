@@ -1,9 +1,49 @@
 """Synthetic HTTP tests. Never accepts another server or real staff credentials."""
+import os
 import urllib.request, urllib.parse, urllib.error, http.cookiejar, re, json, pathlib, secrets, subprocess
+from html.parser import HTMLParser
 BASE = 'http://127.0.0.1:8099'
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+ADMIN_PASSWORD = os.environ['TIVOLI_TEST_ADMIN_PASSWORD']
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl): return None
+
+class AccessPage(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.details = []
+        self.summary = None
+        self.accounts = {}
+        self.forms = []
+        self.fields = None
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == 'details':
+            self.details.append(attrs.get('data-access-account'))
+        elif tag == 'summary' and self.details and self.details[-1]:
+            self.summary = []
+        elif tag == 'form' and attrs.get('method', '').lower() == 'post' and not attrs.get('action'):
+            self.fields = {}
+        elif tag == 'input' and self.fields is not None and attrs.get('type') == 'hidden' and 'disabled' not in attrs:
+            self.fields[attrs['name']] = attrs.get('value', '')
+
+    def handle_data(self, data):
+        if self.summary is not None:
+            self.summary.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'summary' and self.summary is not None:
+            self.accounts[self.details[-1]] = ''.join(self.summary).split()
+            self.summary = None
+        elif tag == 'details':
+            self.details.pop()
+        elif tag == 'form' and self.fields is not None:
+            self.forms.append(self.fields)
+            self.fields = None
+
 class Browser:
     def __init__(self):
         self.cookies = http.cookiejar.CookieJar()
@@ -28,9 +68,9 @@ def check(value, label):
     if not value: raise RuntimeError('FAIL '+label)
     count += 1; print('PASS '+label, flush=True)
 admin = Browser(); csrf = admin.csrf('/auth/login.php'); before = admin.session_id()
-status, headers, body = admin.request('/auth/login.php', {'email':'admin@example.invalid','password':'Synthetic Admin Passphrase 123!'})
+status, headers, body = admin.request('/auth/login.php', {'email':'admin@example.invalid','password':ADMIN_PASSWORD})
 check(status == 403, 'login rejects missing CSRF')
-status, headers, body = admin.request('/auth/login.php', {'email':'admin@example.invalid','password':'Synthetic Admin Passphrase 123!','csrf':csrf})
+status, headers, body = admin.request('/auth/login.php', {'email':'admin@example.invalid','password':ADMIN_PASSWORD,'csrf':csrf})
 check(status == 302 and headers['Location'].endswith('/owner_reports.php'), 'administrator login opens Owner Reports')
 check(admin.session_id() != before, 'successful login regenerates session ID')
 status, headers, body = admin.request('/users.php')
@@ -47,7 +87,7 @@ check(admin.request('/users.php')[0] == 200, 'invalid logout preserves session')
 email = 'http-'+secrets.token_hex(5)+'@example.invalid'
 temporary = 'Synthetic HTTP Temporary Passphrase 123!'
 csrf = admin.csrf('/users.php')
-status, headers, body = admin.request('/users.php', {'csrf':csrf,'action':'save_user','name':'Synthetic HTTP Staff','email':email,'password':temporary,'reason':'Synthetic HTTP account test','current_password':'Synthetic Admin Passphrase 123!'})
+status, headers, body = admin.request('/users.php', {'csrf':csrf,'action':'save_user','name':'Synthetic HTTP Staff','email':email,'password':temporary,'reason':'Synthetic HTTP account test','current_password':ADMIN_PASSWORD})
 check(status == 302, 'staff creation through authorized HTTP form')
 staff = Browser(); csrf = staff.csrf('/auth/login.php')
 status, headers, body = staff.request('/auth/login.php', {'csrf':csrf,'email':email,'password':temporary})
@@ -60,6 +100,28 @@ csrf = staff.csrf('/auth/login.php'); staff.request('/auth/login.php', {'csrf':c
 check(staff.request('/users.php')[0] == 403, 'clerk cannot reach management directly')
 check(staff.request('/audit.php')[0] == 403, 'clerk cannot read audit trail')
 check(staff.request('/payments.php')[0] == 403, 'clerk cannot bypass report permission through direct URL')
+check(staff.request('/dashboard.php')[0] == 200, 'staff session can open the dashboard before revocation')
+status, _, accounts = admin.request('/users.php')
+account_ids = [key for key, words in AccessPage(accounts).accounts.items() if email in words]
+check(status == 200 and len(account_ids) == 1 and account_ids[0].isdecimal(), 'directory identifies exactly one synthetic account')
+account_id = account_ids[0]
+editor = '/users.php?' + urllib.parse.urlencode({'account': account_id})
+status, _, html = admin.request(editor)
+forms = [fields for fields in AccessPage(html).forms
+         if fields.get('action') == 'assign_roles' and fields.get('id') == account_id]
+check(status == 200 and len(forms) == 1 and forms[0].get('csrf') and forms[0].get('assignment_snapshot'),
+      'selected staff role form supplies CSRF and assignment snapshot')
+# Clearing every checkbox submits the hidden fields and omits ids[].
+status, headers, _ = admin.request(editor, {
+    **forms[0],
+    'current_password': ADMIN_PASSWORD, 'reason': 'Remove synthetic staff role',
+})
+check(status == 302 and headers['Location'].endswith('users.php?saved=1'), 'administrator removed staff roles')
+status, headers, _ = staff.request('/dashboard.php')
+check(status == 302 and headers['Location'].endswith('auth/login.php'), 'next request with the prior session requires login')
+status, headers, _ = staff.request('/auth/login.php', {'csrf':staff.csrf('/auth/login.php'),'email':email,'password':changed})
+check(status == 302 and headers['Location'].endswith('/dashboard.php'), 'staff can authenticate after losing the clerk role')
+check(staff.request('/dashboard.php')[0] == 403, 'fresh staff session lacks the revoked dashboard privilege')
 recover = Browser(); csrf = recover.csrf('/auth/forgot-password.php')
 status, headers, known = recover.request('/auth/forgot-password.php', {'csrf':csrf,'email':email})
 status, headers, unknown = recover.request('/auth/forgot-password.php', {'csrf':csrf,'email':'unknown-'+secrets.token_hex(5)+'@example.invalid'})
@@ -80,7 +142,7 @@ csrf = admin.csrf('/auth/logout.php'); status, headers, body = admin.request('/a
 check(status == 302 and admin.request('/users.php')[0] == 302, 'valid logout invalidates session')
 # Ensure a failed audit-view log never reveals rows fetched before the failure.
 fault_browser = Browser(); csrf = fault_browser.csrf('/auth/login.php')
-fault_browser.request('/auth/login.php', {'csrf':csrf,'email':'admin@example.invalid','password':'Synthetic Admin Passphrase 123!'})
+fault_browser.request('/auth/login.php', {'csrf':csrf,'email':'admin@example.invalid','password':ADMIN_PASSWORD})
 subprocess.run([r'C:\xampp\php\php.exe', str(ROOT/'tests/Integration/audit_fault.php'), 'enable'], check=True)
 try:
     status, headers, body = fault_browser.request('/audit.php')

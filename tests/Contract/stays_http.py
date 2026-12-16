@@ -62,9 +62,17 @@ body=clerk.request(detail)[2]
 check(body.index('Mobile')<body.index('Stay Bill'),'guest identity appears before bill')
 check('Guest identity verified' not in body or 'Still In House' in body,'guest status visible')
 check(clerk.request('/occupancy.php',payload)[0]==302,'HTTP check-in replay safe')
+def required_choice(path, name, values):
+    markup=clerk.request(path)[2]
+    control=re.search(r'<select name="'+name+r'" required[^>]*>(.*?)</select>',markup,re.S)
+    check(bool(control) and re.findall(r'<option value="([^"]*)"',control[1])==values
+          and re.findall(r'<option value="([^"]*)" selected',control[1])==[''],
+          name+' requires an explicit choice on '+path.split('form=')[-1])
 extra_path=detail+'&form=extra'
+required_choice(extra_path,'settlement',['','room','now'])
 check(clerk.request(extra_path,{**clerk.fields(extra_path),'action':'extra','booking_id':id,'extra_id':fixture['extra_id'],'qty':'1','settlement':'room','method':'cash','reference':''})[0]==302,'room extra creates a checkout balance after paid arrival')
 payment_path=detail+'&form=payment'
+required_choice(payment_path,'method',['','cash','momo'])
 payment={**clerk.fields(payment_path),'action':'payment','booking_id':id,'amount':'1.00','method':'cash','reference':'','name':'Forged Cashier'}
 check(clerk.request(payment_path,payment)[0]==302,'cashier payment posted')
 status_path='/occupancy.php?payment_status='+payment['operation_key']
@@ -80,9 +88,11 @@ message=clerk.request(detail)[2]
 check('Payment recorded by Synthetic occupancy cashier.' in message and 'Payment recorded by Forged Cashier.' not in message,'payment confirmation uses authenticated full name')
 check('Synthetic occupancy cashier' in clerk.request(detail+'&tab=payments')[2],'receipt displays cashier full name')
 checkout=f'{detail}&form=checkout';body=clerk.request(checkout)[2]
-check('Clear Outstanding Balance' in body and '>Confirm Departure<' not in body,'unpaid checkout hides confirmation')
+check('form=clear_balance' in html.unescape(body) and '>Confirm Departure<' not in body,'unpaid checkout hides confirmation')
 check('outstanding-balance handover' not in body,'removed authority field stays absent')
-pay=f'{detail}&form=clear_balance';p={**clerk.fields(pay),'action':'clear_balance','booking_id':id,'method':'cash','reference':''}
+pay=f'{detail}&form=clear_balance'
+required_choice(pay,'method',['','cash','momo'])
+p={**clerk.fields(pay),'action':'clear_balance','booking_id':id,'method':'cash','reference':''}
 status,h,_=clerk.request('/occupancy.php',p);check(status==302 and 'confirm=' in h.get('Location',''),'full payment first opens confirmation')
 confirm_path=h['Location'].replace(BASE,'').split('#')[0];body=clerk.request(confirm_path)[2]
 check('Record Full Payment?' in body and 'Synthetic HTTP Guest' in body,'confirmation names guest and action')
@@ -154,7 +164,7 @@ for browser in [admin,clerk]:
     check('Guest Stay Account' in directory and 'Stay #'+str(id) in directory,'Guest Stay Account directory includes departed stay')
     activity=browser.request('/occupancy.php?section=activity')[2]
     check('Operational Activity' in activity and 'Cleaning Completed' in activity and (browser is not admin or 'Housekeeping Inspection Recorded' in activity),'workspace Activity retains own cleaning and administrator inspection visibility')
-    nav=re.search(r'<nav class="app-section-nav" aria-label="Stays">(.*?)</nav>',activity,re.S).group(1)
+    nav=re.search(r'<nav class="app-section-nav workspace-tab-strip" aria-label="Stays">(.*?)</nav>',activity,re.S).group(1)
     check(re.findall(r'>([^<>]+)</a>',nav)==['Room Board','Guest Stay Account','Departure Incidents','Activity'],'single stay navigation has requested tab order')
     check('<th>Check-In (UTC)</th>' in directory and '<th>Check-Out (UTC)</th>' in directory and '<th>Balance</th>' not in directory,'account table has dates and no balance column')
     check('Recent Check-Outs' not in directory and 'Legacy noon-cutoff billing.' not in browser.request('/occupancy.php')[2],'duplicate recent tab and legacy description removed')
@@ -165,7 +175,8 @@ check('Synthetic account pagination' in admin.request('/occupancy.php?section=fo
 historical_page=admin.request('/occupancy.php?section=folios&start=2001-01-03&end=2001-01-03')[2]
 check('start=2001-01-03&amp;end=2001-01-03' in historical_page and 'Older Guest Stays' in historical_page,'pagination retains selected dates')
 check('Guest Stay Account' in admin.request('/occupancy.php?tab=recent')[2] and 'Recent Check-Outs' not in admin.request('/occupancy.php?tab=recent')[2],'old recent URL opens unified accounts')
-for tab in ['bill','payments','statement','activity']:
+check(clerk.request(detail+'&tab=activity')[0]==403 and admin.request(detail+'&tab=activity')[0]==200,'Individual stay activity requires admin access')
+for tab in ['bill','payments','statement']:
     check(clerk.request(detail+'&tab='+tab)[0]==200,'account section '+tab)
 check(clerk.request('/occupancy.php',{'csrf':clerk.fields('/auth/change-password.php')['csrf'],'operation_key':secrets.token_hex(16),'action':'payment','booking_id':id,'amount':'1.00','method':'cash'})[0]==400,'forged post-departure payment rejected')
 check(clerk.request('/occupancy.php',{'csrf':clerk.fields('/auth/change-password.php')['csrf'],'operation_key':secrets.token_hex(16),'action':'extra_save','name':'Forbidden','price':'1.00','reason':'Forbidden fixture'})[0]==403,'clerk cannot forge catalogue write')

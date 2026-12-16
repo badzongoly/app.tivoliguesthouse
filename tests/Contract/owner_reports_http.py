@@ -45,9 +45,20 @@ assert clerk.login(fixture['clerk_email'], 'Synthetic Finance Passphrase 123!').
 assert clerk.open('/dashboard.php')[0] == 200
 assert clerk.open(route)[0] == 403 and clerk.open(route + '?view=cash&export=csv')[0] == 403
 assert 'href="http://127.0.0.1:8099/owner_reports.php"' not in clerk.open('/dashboard.php')[2]
+for export in ('/extra_sales.php?export=csv', '/bookings.php?export=csv', '/occupancy.php?export=csv'):
+    status, headers, _ = clerk.open(export)
+    assert status == 403 and not headers.get('Content-Disposition'), export
+print('PASS default clerk cannot export bulk guest or sales records')
 print('PASS clerk cannot open reports and sees no sidebar link')
 admin = Browser()
 assert admin.login('admin@example.invalid', 'Synthetic Admin Passphrase 123!').endswith(route)
+for export in ('/extra_sales.php?export=csv', '/occupancy.php?export=csv', '/reports.php?export=csv&which=expenses_by_category'):
+    status, headers, csv_body = admin.open(export)
+    assert status == 200 and headers.get_content_type() == 'text/csv' and csv_body.strip(), export
+    assert 'attachment;' in headers['Content-Disposition'] and 'no-store' in headers['Cache-Control'], export
+status, headers, _ = admin.open('/reports.php?export=csv&which=unknown')
+assert status == 400 and not headers.get('Content-Disposition')
+print('PASS authorized record and aggregate exports are delivered with private cache policy')
 for entry in ['/auth/login.php', '/dashboard.php']:
     status, headers, _ = admin.open(entry)
     assert status == 302 and headers['Location'].endswith(route), entry

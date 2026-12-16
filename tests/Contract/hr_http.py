@@ -51,8 +51,22 @@ activation=admin.form(path+'&tab=employment','activate');check(admin.request(pat
 body=admin.request(path+'&tab=leave')[2];check('<textarea name="reason"' in body,'active leave request has multiline reason')
 document_form=admin.form(path+'&tab=documents','upload_document');body=admin.request(path+'&tab=documents')[2];type_id=re.search(r'name="type_id".*?<option value="(\d+)"',body,re.S)[1]
 pdf=b'%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF'
+storage = ROOT/'storage/hr-documents-test'
+previous_files = set(storage.glob('*.enc'))
 payload={**document_form,'type_id':type_id};check(admin.request(path,payload,{'document':('signed-contract.pdf',pdf,'application/pdf')})[0]==302,'private signed document uploads through HTTP')
 body=admin.request(path+'&tab=documents')[2];doc_id=int(re.search(r'hr-document.php\?id=(\d+)',body)[1]);status,headers,body,raw=admin.request('/hr-document.php?id='+str(doc_id));check(status==200 and raw==pdf and 'attachment' in headers.get('Content-Disposition',''),'authorised download returns exact original attachment')
+check('no-store' in headers.get('Cache-Control','') and headers.get('X-Content-Type-Options')=='nosniff','Private HR files have safe response headers')
+created_files = set(storage.glob('*.enc')) - previous_files
+assert len(created_files) == 1
+created_file = created_files.pop()
+original = created_file.read_bytes()
+try:
+    created_file.write_bytes(original + b'X')
+    status, _, _, raw = admin.request('/hr-document.php?id='+str(doc_id))
+    check(status == 503 and pdf not in raw, 'Size mismatch blocks delivery of private HR document')
+finally:
+    created_file.write_bytes(original)
+
 
 new_body=admin.request('/staff.php?new=1')[2];identity_type=re.search(r'name="identity_type_id".*?<option value="(\d+)" selected',new_body,re.S)[1]
 optional_fields=admin.form('/staff.php?new=1','create');optional_result=admin.request('/staff.php?new=1',{**optional_fields,'name':'Synthetic optional IDs','identity_type_id':identity_type,'reason':'Synthetic optional batch upload'},{'identity_file[]':[('id-front.pdf',pdf,'application/pdf'),('id-back.pdf',pdf+b'\n%back','application/pdf')]})
@@ -81,13 +95,13 @@ change=clerk.form('/auth/change-password.php');new='Synthetic HR HTTP Changed Pa
 check(clerk.login(fixture['email'],new)[0]==302,'linked clerk signs back in')
 for private_path in ['/hr-settings.php',path,path+'&tab=salary',path+'&tab=documents','/hr-document.php?id='+str(doc_id)]:check(clerk.request(private_path)[0]==403,'clerk denied '+private_path)
 check(clerk.request('/staff.php?id='+str(fixture['staff_id']))[0]==200,'clerk can view only own linked staff profile')
-subprocess.run([r'C:\xampp\php\php.exe',str(ROOT/'tests/Integration/audit_fault.php'),'enable'],check=True)
+subprocess.run([r'C:\xampp\php\php.exe',str(ROOT/'tests/Integration/audit_fault.php'),'enable','hr'],check=True)
 try:
  check(admin.request(path+'&tab=documents')[0]==503,'audit failure blocks document view')
  check(admin.request('/hr-document.php?id='+str(doc_id))[0]==503,'audit failure blocks document download')
  check(admin.request(path,payload,{'document':('audit-test.pdf',pdf+b'\n% changed','application/pdf')})[0]==503,'audit failure rolls back document upload')
  check(set(storage.glob('*.enc'))==before_files,'failed upload cleans private filesystem artifact')
-finally:subprocess.run([r'C:\xampp\php\php.exe',str(ROOT/'tests/Integration/audit_fault.php'),'disable'],check=True)
+finally:subprocess.run([r'C:\xampp\php\php.exe',str(ROOT/'tests/Integration/audit_fault.php'),'disable','hr'],check=True)
 check(admin.request(path+'&tab=documents')[0]==200,'document view recovers after audit storage recovery')
 
 own='/staff.php?id='+str(fixture['staff_id'])

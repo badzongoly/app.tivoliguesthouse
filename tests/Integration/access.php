@@ -33,7 +33,7 @@ check($r->user($staff)['role']==='clerk','custom role preserves legacy stored ro
 $s->manage($admin,$adminPass,'create_privilege',['code'=>'custom.test.'.$suffix,'description'=>'Synthetic custom privilege','reason'=>'Test privilege catalogue']);
 check(in_array('custom.test.'.$suffix,$r->privileges($admin),true),'custom privilege added and grantable by administrator');
 denied(fn()=>$s->manage($admin,$adminPass,'create_privilege',['code'=>'users.superadmin','description'=>'Invalid reserved namespace','reason'=>'Test reserved namespace']),'built-in privilege namespace protected');
-$accessOtherAdmins=$r->run("SELECT a.user_id,a.active FROM security_accounts a JOIN security_user_roles ur ON ur.user_id=a.user_id JOIN security_roles r ON r.id=ur.role_id WHERE r.name='admin' AND a.user_id<>?",[$admin])->fetchAll();
+$accessOtherAdmins=$r->run("SELECT a.user_id,a.active FROM security_accounts a JOIN security_user_roles ur ON ur.user_id=a.user_id AND ur.active=1 JOIN security_roles r ON r.id=ur.role_id WHERE r.name='admin' AND a.user_id<>?",[$admin])->fetchAll();
 try{foreach($accessOtherAdmins as $account)$r->run('UPDATE security_accounts SET active=0 WHERE user_id=?',[$account['user_id']]);
 denied(fn()=>$s->manage($admin,$adminPass,'assign_roles',['id'=>$admin,'ids'=>[],'reason'=>'Test last admin protection']),'last active administrator cannot lose role');
 check($r->isAdmin($admin),'failed last-admin update rolled back');

@@ -51,8 +51,8 @@ for step in range(steps):
  check(result[0]==302,'Cleaning step '+str(step+1)+' recorded')
 check('Awaiting Inspection' in staff.request(detail)[2],'Cleaning completion remains unavailable')
 check(staff.request(detail+'&form=inspect')[0]==403,'Cleaner cannot open self-inspection without grant')
-prooflink=html.unescape(re.search(r'href="([^"]*finance-evidence.php[^"]+)"',staff.request(detail)[2])[1]);proofpath='/finance-evidence.php?'+urllib.parse.urlsplit(prooflink).query
-check(inspector.request(proofpath)[0]==200 and outsider.request(proofpath)[0]==403,'Room evidence restricted to authorized housekeeping team')
+prooflink=html.unescape(re.search(r'href="([^"]*finance-evidence.php[^"]+)"',admin.request(detail)[2])[1]);proofpath='/finance-evidence.php?'+urllib.parse.urlsplit(prooflink).query
+check(admin.request(proofpath)[0]==200 and inspector.request(proofpath)[0]==403 and staff.request(proofpath)[0]==403 and outsider.request(proofpath)[0]==403,'Only authorized administrators can download room evidence')
 p=staff.fields(detail+'&form=exception','request_exception')|dict(reason='No independent inspector currently present')
 check(staff.request(detail+'&form=exception',p)[0]==302,'Cleaner requests named one-attempt exception')
 check(staff.request(detail+'&form=inspect')[0]==403,'Request alone does not grant inspection')
