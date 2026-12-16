@@ -35,8 +35,7 @@ try {
         access_service()->audit($actor,'expense.exported','expense',null,'succeeded',['rows'=>count($approved['rows']),'start'=>$filters['start'],'end'=>$filters['end'],'approved_only'=>true,'row_limit'=>300]);
         header('Content-Type: text/csv; charset=UTF-8');header('Content-Disposition: attachment; filename="expenses_export.csv"');
         $out=fopen('php://output','w');fputcsv($out,['Date','Category','Method','Amount','Vendor','Reference','Description','Recorded By']);
-        $safe=static function(mixed $value): string{$text=(string)$value;return preg_match('/^[\s]*[=+\-@]/u',$text)?"'".$text:$text;};
-        foreach($approved['rows'] as $row){fputcsv($out,[$row['expense_date'],$safe($row['category_name']),strtoupper($row['method']),$row['amount'],$safe($row['vendor']),$safe($row['reference_no']),$safe($row['description']),$safe($row['user_name'])]);}
+        foreach($approved['rows'] as $row){fputcsv($out,[$row['expense_date'],access_csv_text($row['category_name']),strtoupper($row['method']),$row['amount'],access_csv_text($row['vendor']),access_csv_text($row['reference_no']),access_csv_text($row['description']),access_csv_text($row['user_name'])], ',', '"', '');}
         fclose($out);exit;
     }
     access_service()->audit($actor,'expense.viewed','expense',null,'succeeded',['scope'=>($canManage || $canReview)?'administrator':'own_submissions','submission_rows'=>count($submissions),'ledger_rows'=>count($approved['rows'])]);

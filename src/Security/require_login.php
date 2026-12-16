@@ -57,6 +57,11 @@ try {
         access_service()->audit((int)$user['id'],'access.denied','page','users','denied'); throw new RuntimeException('You do not have permission to manage access.');
     }
 
+    if (($_GET['export'] ?? null) === 'csv'
+        && in_array($endpoint, ['bookings.php','occupancy.php','extra_sales.php'], true)) {
+        access_service()->requirePrivilege((int)$user['id'], 'reports.view');
+    }
+
     // Legacy routes may serve reads during setup. A missing marker must never enable old writers.
     $stayPage=$endpoint;
     if(in_array($stayPage,['bookings.php','checkin.php','checkout.php','rooms.php','extras.php','stock.php','admin_recovery.php'],true)){
@@ -79,6 +84,22 @@ try {
         }
     }
 } catch (RuntimeException $error) {
+    if ($error instanceof \Tivoli\Security\PermissionDenied && isset($user['id'], $endpoint)) {
+        $record = match ($endpoint) {
+            'guest-id.php' => ['guest_identity', $_GET['booking_id'] ?? $_GET['id'] ?? null],
+            'hr-document.php' => ['hr_document', $_GET['id'] ?? null],
+            'finance-evidence.php' => ['finance_evidence', $_GET['id'] ?? null],
+            'fault-attachment.php' => ['room_fault', $_GET['fault_id'] ?? null],
+            'weekly-audits.php' => isset($_GET['download']) ? ['weekly_audit_evidence', $_GET['download']] : null,
+            'payroll.php' => ['payroll', $_GET['id'] ?? null],
+            default => null,
+        };
+        if ($record !== null || ($_GET['export'] ?? '') === 'csv') {
+            $target = filter_var($record[1] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+            access_audit_read_denial((int)$user['id'], 'access.sensitive_read_denied',
+                $record[0] ?? 'report', $target ? (string)$target : null, ['route'=>$endpoint]);
+        }
+    }
     http_response_code($error instanceof PDOException ? 503 : 403);
     exit($error instanceof PDOException ? 'Authentication is temporarily unavailable.' : access_h($error->getMessage()));
 } catch (Throwable $error) { http_response_code(503); exit('Authentication is temporarily unavailable.'); }

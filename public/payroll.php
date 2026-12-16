@@ -39,9 +39,14 @@ try{
   elseif($page==='costs')$d['report']=$s->reports($actor,$start,$end);
   else{$d=$page==='owner'?$s->attention($actor):$s->register($actor,$period,$before);$d['options']=$s->options($actor);}
   if(isset($d['statement']))$d['statementVersions']=$s->statementVersions($actor,$id);
-  access_service()->audit($actor,'payroll.viewed','payroll',$id?(string)$id:null,'succeeded',['page'=>$page]);return $d;
+  access_service()->audit($actor,'payroll.viewed','payroll',$id?(string)$id:null,'succeeded',['page'=>$page,'statement_id'=>$d['statement']['statement_id']??null]);return $d;
  });extract($data,EXTR_OVERWRITE);
-}catch(Throwable $e){$error=access_error($e);http_response_code($e instanceof \Tivoli\Security\PermissionDenied||http_response_code()===403?403:($e instanceof PDOException?503:400));}
+}catch(Throwable $e){
+ if ($e instanceof \Tivoli\Security\PermissionDenied && $_SERVER['REQUEST_METHOD']==='GET') {
+    access_audit_read_denial($actor,'payroll.view_denied','payroll',$id>0?(string)$id:null,
+        ['page'=>$page,'statement_id'=>$publication?:null]);
+ }
+ $error=access_error($e);http_response_code($e instanceof \Tivoli\Security\PermissionDenied||http_response_code()===403?403:($e instanceof PDOException?503:400));}
 $notice=is_string($_SESSION['payroll_notice']??null)?$_SESSION['payroll_notice']:'';unset($_SESSION['payroll_notice']);
 function p_url(array $q=[]):string{return access_url('payroll.php'.($q?'?'.http_build_query($q):''));}
 function p_money(int $n):string{return 'GHS '.R::decimal($n);}

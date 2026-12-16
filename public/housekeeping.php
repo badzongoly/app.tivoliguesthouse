@@ -61,7 +61,7 @@ if(http_response_code()!==403)try{
            }
        }
    }
-   $data['case']=$c;$data['room']=$room;$files=[];foreach($c['history']??[] as $ev)if(FinanceAttachment::available(access_service(),'housekeeping',(int)$ev['id']))$files[(int)$ev['id']]=true;$data['files']=$files;
+   $data['case']=$c;$data['room']=$room;$files=[];if(access_service()->repo->isAdmin($actor))foreach($c['history']??[] as $ev)if(FinanceAttachment::available(access_service(),'housekeeping',(int)$ev['id']))$files[(int)$ev['id']]=true;$data['files']=$files;
   }elseif($page==='owner')$data['attention']=$s->attention($actor);else{$list=$page==='activity'?$s->history($actor,$before):$s->board($actor,$before);$data['rows']=$list['rows'];$data['next']=$list['next'];}
   access_service()->audit($actor,'housekeeping.viewed','housekeeping',$id?(string)$id:null,'succeeded',['page'=>$page]);return $data;
  });extract($data,EXTR_OVERWRITE);
@@ -72,7 +72,7 @@ function h_fields(string $action,array $extra=[]):void{global $key;foreach(['csr
 function h_value(string $name,string $default=''):string{global $values;return $values[$name]??$default;}
 function h_text(string $label,string $name='comment',bool $required=false,string $value=''):void{echo '<label>'.access_h($label).($required?' *':' (Optional)').'<textarea name="'.access_h($name).'" rows="3" maxlength="2000"'.($required?' required':'').'>'.access_h(h_value($name,$value)).'</textarea></label>';}
 function h_check(string $name,string $label):void{echo '<label class="hk-check"><input name="'.access_h($name).'" type="checkbox" value="1" required'.(h_value($name)==='1'?' checked':'').'><span>'.access_h($label).'</span></label>';}
-function h_upload():void{echo '<label>Photo / Evidence (Optional)<input type="file" name="evidence" accept=".pdf,.jpg,.jpeg,.png"><small>PDF, JPEG or PNG · Up to 2 MB · Authorized housekeeping staff only.</small></label>';}
+function h_upload():void{echo '<label>Photo / Evidence (Optional)<input type="file" name="evidence" accept=".pdf,.jpg,.jpeg,.png"><small>PDF, JPEG or PNG · Up to 2 MB · Evidence downloads are restricted to administrators.</small></label>';}
 function h_link(string $label,array $query,bool $primary=false):void{echo '<a class="hk-button'.($primary?' hk-primary':'').'" href="'.access_h(h_url($query)).'#housekeeping-action">'.access_h($label).'</a>';}
 function h_status(array $view):string{$f=$view['facts'];if(!$f)return 'Room No Longer Available';if($f['occupied'])return 'Occupied';if($f['blocked'])return 'Blocked';return match($f['ready_state']){'ready'=>'Ready / Available','awaiting_inspection'=>'Awaiting Inspection','cleaning'=>'Needs Cleaning',default=>'Needs Preparation'};}
 function h_attempt_status(string $status):string{return match($status){'inspection'=>'Awaiting Inspection','released'=>'Released Ready / Available','returned'=>'Returned For Cleaning',default=>ucfirst($status)};}

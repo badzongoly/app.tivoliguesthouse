@@ -11,7 +11,28 @@ $id=max(0,filter_var($_GET['id']??0,FILTER_VALIDATE_INT)?:0);$before=max(0,filte
 $values=[];$key=bin2hex(random_bytes(16));$error='';$case=null;$source=null;$rows=[];$next=0;$staff=[];$rooms=[];$areas=['revision'=>'','entries'=>[]];$links=[];$files=[];$history=[];$historyNext=null;
 try{
  $s->permit($actor);$auditor=$s->auditor($actor);
- if(isset($_GET['download'])){$event=filter_var($_GET['download'],FILTER_VALIDATE_INT);if(!$event||$event<1)throw new RuntimeException('Invalid evidence record.');$file=WeeklyAuditEvidence::download(access_service(),$actor,$event);header('Content-Type: '.$file['mime']);header('Content-Disposition: attachment; filename="'.$file['filename'].'"');header('Content-Length: '.strlen($file['bytes']));header('Content-Security-Policy: sandbox');echo $file['bytes'];exit;}
+ if (isset($_GET['download'])) {
+  if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
+   header('Allow: GET');
+   http_response_code(405);
+   exit('Method not allowed.');
+  }
+  $event = filter_var($_GET['download'], FILTER_VALIDATE_INT);
+  if (!$event || $event < 1) { http_response_code(400); exit('Invalid evidence record.'); }
+  try {
+   $file = WeeklyAuditEvidence::download(access_service(), $actor, $event);
+  } catch (Throwable $failure) {
+   access_audit_read_denial($actor,'weekly_audit.evidence_download_failed','weekly_audit_evidence',(string)$event);
+   http_response_code($failure instanceof \Tivoli\Security\PermissionDenied ? 403 : 503);
+   exit('Evidence is unavailable.');
+  }
+  header('Content-Type: '.$file['mime']);
+  header('Content-Disposition: attachment; filename="'.$file['filename'].'"');
+  header('Content-Length: '.strlen($file['bytes']));
+  header('Content-Security-Policy: sandbox');
+  echo $file['bytes'];
+  exit;
+ }
  if($_SERVER['REQUEST_METHOD']==='POST'){
   access_check_csrf();foreach($_POST as $v)if(!is_string($v))throw new RuntimeException('Invalid audit form.');$values=$_POST;$key=preg_match('/^[a-f0-9]{32}$/D',$values['operation_key']??'')?$values['operation_key']:$key;$action=$values['action']??'';$input=$values;
   if(in_array($action,['room_audit','area_audit'],true)){$result=stay_service()->execute($actor,$action,$input,$values['operation_key']??'');$target=$result['followup_id']?['id'=>$result['followup_id']]:['page'=>$action==='room_audit'?'room':'area'];}

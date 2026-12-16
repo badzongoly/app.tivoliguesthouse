@@ -37,7 +37,11 @@ if(!in_array(http_response_code(),[403,503],true))try{
   else{$list=$s->register($actor,max(0,$before));$data['rows']=$list['rows'];$data['next']=$list['next'];}
   access_service()->audit($actor,'stockissue.viewed','stock_issue',$id?(string)$id:null,'succeeded',['page'=>$page]);return $data;
  });extract($data,EXTR_OVERWRITE);
-}catch(Throwable $e){$case=null;$error=access_error($e);http_response_code($e instanceof \Tivoli\Security\PermissionDenied?403:($e instanceof PDOException?503:400));}
+}catch(Throwable $e){
+ if ($e instanceof \Tivoli\Security\PermissionDenied) {
+  access_audit_read_denial($actor,'stockissue.view_denied','stock_issue',$id>0?(string)$id:null,['page'=>$page]);
+ }
+ $case=null;$error=access_error($e);http_response_code($e instanceof \Tivoli\Security\PermissionDenied?403:($e instanceof PDOException?503:400));}
 $notice=is_string($_SESSION['stock_issue_notice']??null)?$_SESSION['stock_issue_notice']:'';unset($_SESSION['stock_issue_notice']);
 function si_url(array $q=[]):string{return access_url('stock-issues.php'.($q?'?'.http_build_query($q):''));}
 function si_fields(string $action,array $fields=[]):void{global $operationKey;foreach(['csrf'=>access_csrf(),'operation_key'=>$operationKey,'action'=>$action]+$fields as $name=>$value)echo '<input type="hidden" name="'.access_h($name).'" value="'.access_h($value).'">';}

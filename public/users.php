@@ -7,7 +7,10 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     try {
         access_check_csrf();
         foreach($_POST as $key=>$value){if($key!=='ids' && !is_string($value)){throw new RuntimeException('Invalid form input.');}}
-        $service->manage((int)$user['id'],$_POST['current_password'] ?? '',$_POST['action'] ?? '',$_POST);
+        $action = $_POST['action'] ?? '';
+        $snapshot = in_array($action, ['assign_roles','assign_privileges'], true)
+            ? ($_POST['assignment_snapshot'] ?? '') : null;
+        $service->manage((int)$user['id'],$_POST['current_password'] ?? '',$action,$_POST,$snapshot);
         header('Location: users.php?saved=1'); exit;
     } catch(Throwable $exception){
         $error=access_error($exception);
@@ -21,9 +24,13 @@ $notice=isset($_GET['saved'])?'Access changes saved. Affected sessions have been
 $users=$repo->run('SELECT u.id,u.name,u.email,u.role,a.active,a.must_change_password FROM users u JOIN security_accounts a ON a.user_id=u.id ORDER BY u.name,u.id')->fetchAll();
 $roles=$repo->run('SELECT id,name,description,system_role FROM security_roles ORDER BY name')->fetchAll();
 $privileges=$repo->run('SELECT id,code,description FROM security_privileges ORDER BY code')->fetchAll();
-$userRoles=[];foreach($repo->run('SELECT user_id,role_id FROM security_user_roles')->fetchAll() as $mapping){$userRoles[$mapping['user_id']][]=(int)$mapping['role_id'];}
-$rolePrivileges=[];foreach($repo->run('SELECT role_id,privilege_id FROM security_role_privileges')->fetchAll() as $mapping){$rolePrivileges[$mapping['role_id']][]=(int)$mapping['privilege_id'];}
-function access_management_fields(string $action, int $id=0): void {
+$userRoles=[];foreach($repo->run('SELECT user_id,role_id FROM security_user_roles WHERE active=1')->fetchAll() as $mapping){$userRoles[$mapping['user_id']][]=(int)$mapping['role_id'];}
+$rolePrivileges=[];foreach($repo->run('SELECT role_id,privilege_id FROM security_role_privileges WHERE active=1')->fetchAll() as $mapping){$rolePrivileges[$mapping['role_id']][]=(int)$mapping['privilege_id'];}
+function access_management_fields(string $action, int $id=0, ?array $activeIds=null): void {
+    if ($activeIds !== null) {
+        $snapshot = access_service()->assignmentSnapshot((int)$_SESSION['user']['id'], $action, $id, $activeIds);
+        echo '<input type="hidden" name="assignment_snapshot" value="'.access_h($snapshot).'">';
+    }
     static $counter=0; $counter++;
     echo '<input type="hidden" name="csrf" value="'.access_h(access_csrf()).'"><input type="hidden" name="action" value="'.access_h($action).'"><input type="hidden" name="id" value="'.$id.'">';
     echo '<label for="reason'.$counter.'">Reason for this change</label><input id="reason'.$counter.'" name="reason" minlength="5" maxlength="500" required>';

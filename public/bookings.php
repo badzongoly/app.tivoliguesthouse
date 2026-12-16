@@ -65,6 +65,7 @@ $recent = $st->get_result()->fetch_all(MYSQLI_ASSOC);
 
 // CSV export
 if (isset($_GET['export']) && $_GET['export']==='csv') {
+  access_audit_export((int)$user['id'], 'legacy_bookings', ['rows'=>count($recent)]);
   header('Content-Type: text/csv');
   header('Content-Disposition: attachment; filename="bookings_export.csv"');
   $out = fopen('php://output', 'w');
@@ -81,8 +82,8 @@ if (isset($_GET['export']) && $_GET['export']==='csv') {
     fputcsv($out, [
       $b['checkin_at'],
       $b['checkout_at'],
-      $b['room_name'],
-      $b['guest_name'],
+      access_csv_text($b['room_name']),
+      access_csv_text($b['guest_name']),
       $nights,
       number_format((float)$b['booking_rate'],2,'.',''),
       number_format($room_total,2,'.',''),
@@ -90,7 +91,7 @@ if (isset($_GET['export']) && $_GET['export']==='csv') {
       number_format($grand_total,2,'.',''),
       number_format($paid_total,2,'.',''),
       $b['status']
-    ]);
+    ], ',', '"', '');
   }
   fclose($out);
   exit;
@@ -106,7 +107,7 @@ $qs = $_GET; unset($qs['export']); $qs_str = http_build_query($qs);
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HotelPOS — Bookings</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
   <style>
     :root{
       --bg-page:#f7f8fb;          /* soft light background */
@@ -250,7 +251,9 @@ $qs = $_GET; unset($qs['export']); $qs_str = http_build_query($qs);
           </div>
         </div>
         <div class="mt-2 d-flex justify-content-end">
+          <?php if (in_array('reports.view',$workspace['permissions'],true)): ?>
           <a class="btn btn-outline-light" href="?<?php echo $qs_str ? $qs_str.'&' : ''; ?>export=csv">Export CSV</a>
+          <?php endif ?>
         </div>
       </form>
 
@@ -360,7 +363,7 @@ $qs = $_GET; unset($qs['export']); $qs_str = http_build_query($qs);
     </main>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
   <script>
     (function(){
       // Sidebar toggle (mobile)

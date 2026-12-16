@@ -49,6 +49,30 @@ function display_date(?string $value): string {
     return $value;
 }
 function access_h(mixed $value): string { return htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'); }
+// CSV quoting preserves delimiters. Separately mark user text as literal for spreadsheets.
+function access_csv_text(mixed $value): string {
+    $text = (string)$value;
+    if (preg_match('/^[\p{Z}\p{Cc}\p{Cf}]*[=+\-@\x{FF1D}\x{FF0B}\x{FF0D}\x{FF20}]|^[\t\r\n]/u', $text)) {
+        return "'".$text;
+    }
+    return $text;
+}
+function access_audit_export(int $actor, string $source, array $details): void {
+    try {
+        access_service()->audit($actor,'report.exported','report',$source,'succeeded',$details);
+    } catch (Throwable $error) {
+        http_response_code(503);
+        exit('The export is temporarily unavailable.');
+    }
+}
+function access_audit_read_denial(int $actor, string $action, string $type, ?string $id, array $details = []): void {
+    try {
+        access_service()->audit($actor, $action, $type, $id, 'denied', $details);
+    } catch (Throwable $error) {
+        http_response_code(503);
+        exit('Access is temporarily unavailable.');
+    }
+}
 function access_csrf(): string { return $_SESSION['csrf'] ??= bin2hex(random_bytes(32)); }
 function access_check_csrf(): void {
     if (!is_string($_POST['csrf'] ?? null) || !hash_equals(access_csrf(),$_POST['csrf'])) {

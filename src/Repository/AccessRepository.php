@@ -16,10 +16,10 @@ final class AccessRepository
     }
     public function privileges(int $id): array
     {
-        return $this->run('SELECT DISTINCT p.code FROM security_user_roles ur JOIN security_role_privileges rp ON rp.role_id=ur.role_id JOIN security_privileges p ON p.id=rp.privilege_id WHERE ur.user_id=?', [$id])->fetchAll(PDO::FETCH_COLUMN);
+        return $this->run('SELECT DISTINCT p.code FROM security_user_roles ur JOIN security_role_privileges rp ON rp.active=1 AND rp.role_id=ur.role_id JOIN security_privileges p ON p.id=rp.privilege_id WHERE ur.active=1 AND ur.user_id=?', [$id])->fetchAll(PDO::FETCH_COLUMN);
     }
     public function isAdmin(int $id): bool
     {
-        return (bool)$this->run("SELECT 1 FROM security_user_roles ur JOIN security_roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.name='admin'", [$id])->fetchColumn();
+        return (bool)$this->run("SELECT 1 FROM security_user_roles ur JOIN security_roles r ON r.id=ur.role_id WHERE ur.active=1 AND ur.user_id=? AND r.name='admin'", [$id])->fetchColumn();
     }
 }

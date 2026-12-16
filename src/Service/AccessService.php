@@ -9,7 +9,7 @@ final class AccessService
     public function audit(?int $actor, string $action, string $type, ?string $target, string $outcome, array $details = []): void
     {
         // Callers supply only explicit non-secret metadata, never raw requests or user rows.
-        if ($actor !== null) { $details['actor_roles'] = $this->repo->run('SELECT r.name FROM security_roles r JOIN security_user_roles ur ON ur.role_id=r.id WHERE ur.user_id=? ORDER BY r.name', [$actor])->fetchAll(\PDO::FETCH_COLUMN); }
+        if ($actor !== null) { $details['actor_roles'] = $this->repo->run('SELECT r.name FROM security_roles r JOIN security_user_roles ur ON ur.role_id=r.id WHERE ur.active=1 AND ur.user_id=? ORDER BY r.name', [$actor])->fetchAll(\PDO::FETCH_COLUMN); }
         $this->repo->run('INSERT INTO security_audit(actor_id,action,target_type,target_id,outcome,request_id,ip_hash,details) VALUES(?,?,?,?,?,?,?,?)', [$actor,$action,$type,$target,$outcome,$this->requestId,hash_hmac('sha256',$this->ip,$this->auditKey),json_encode($details, JSON_THROW_ON_ERROR)]);
     }
     public function transaction(callable $action): mixed
@@ -31,7 +31,9 @@ final class AccessService
     {
         $bucket=hash_hmac('sha256',$purpose.'|'.$identity,$this->auditKey);
         $row=$this->repo->run('SELECT attempts,started_at FROM security_throttle WHERE bucket=?',[$bucket])->fetch();
-        if (!$row || strtotime($row['started_at'].' UTC') < time()-900) {
+        // A cleared account starts its window on the next attempt. IP buckets retain their original window.
+        $clearedAccount = $row && (int)$row['attempts'] === 0 && in_array($purpose, ['login.account','reauth.account'], true);
+        if (!$row || $clearedAccount || strtotime($row['started_at'].' UTC') < time()-900) {
             $this->repo->run('INSERT INTO security_throttle(bucket,attempts,started_at) VALUES(?,1,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE attempts=1,started_at=UTC_TIMESTAMP()',[$bucket]);
             return true;
         }
@@ -61,7 +63,7 @@ final class AccessService
             if (password_needs_rehash($user['password_hash'],PASSWORD_BCRYPT,['cost'=>12])) {
                 $this->repo->run('UPDATE users SET password_hash=? WHERE id=?',[password_hash($password,PASSWORD_BCRYPT,['cost'=>12]),$user['id']]);
             }
-            $this->repo->run('DELETE FROM security_throttle WHERE bucket=?',[hash_hmac('sha256','login.account|'.$email,$this->auditKey)]);
+            $this->repo->run('UPDATE security_throttle SET attempts=0 WHERE bucket=?',[hash_hmac('sha256','login.account|'.$email,$this->auditKey)]);
             $this->repo->run('UPDATE security_throttle SET attempts=GREATEST(0,attempts-1) WHERE bucket=?',[hash_hmac('sha256','login.ip|'.$this->ip,$this->auditKey)]);
             $this->audit((int)$user['id'],'auth.login','user',(string)$user['id'],'succeeded');
             return $this->publicUser($user);
@@ -76,7 +78,7 @@ final class AccessService
         $user=$this->repo->user($actor);
         if (!$user || !$user['active'] || !in_array($privilege,$this->repo->privileges($actor),true)) {
             $this->audit($user ? $actor : null,'access.denied','privilege',$privilege,'denied');
-            throw new RuntimeException('You do not have permission to perform this action.');
+            throw new \Tivoli\Security\PermissionDenied('You do not have permission to perform this action.');
         }
     }
     public function reauthenticate(int $actor,string $password): void { $this->confirmPassword($actor,$password); }
@@ -92,7 +94,7 @@ final class AccessService
             }
             // Only failed confirmations accumulate toward the persistent limit.
             $bucket=hash_hmac('sha256','reauth.account|'.$actor,$this->auditKey);
-            $this->repo->run('DELETE FROM security_throttle WHERE bucket=?',[$bucket]);
+            $this->repo->run('UPDATE security_throttle SET attempts=0 WHERE bucket=?',[$bucket]);
             $this->repo->run('UPDATE security_throttle SET attempts=GREATEST(0,attempts-1) WHERE bucket=?',[hash_hmac('sha256','reauth.ip|'.$this->ip,$this->auditKey)]);
             $this->audit($actor,'auth.reauthentication','user',(string)$actor,'succeeded');
             return true;
@@ -175,11 +177,25 @@ final class AccessService
     private function assertAdministratorRetained(): void
     {
         $hasHr=(bool)$this->repo->run("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='hr_schema'")->fetchColumn();
-        $sql="SELECT COUNT(*) FROM security_user_roles ur JOIN security_roles r ON r.id=ur.role_id JOIN security_accounts a ON a.user_id=ur.user_id".($hasHr?' LEFT JOIN hr_staff h ON h.user_id=a.user_id':'')." WHERE r.name='admin' AND a.active=1".($hasHr?" AND (h.id IS NULL OR h.status NOT IN ('exit_scheduled','exited','suspended'))":'');
+        $sql="SELECT COUNT(*) FROM security_user_roles ur JOIN security_roles r ON r.id=ur.role_id JOIN security_accounts a ON a.user_id=ur.user_id".($hasHr?' LEFT JOIN hr_staff h ON h.user_id=a.user_id':'')." WHERE ur.active=1 AND r.name='admin' AND a.active=1".($hasHr?" AND (h.id IS NULL OR h.status NOT IN ('exit_scheduled','exited','suspended'))":'');
         $count=$this->repo->run($sql)->fetchColumn();
         if ((int)$count<1) { throw new RuntimeException('At least one active administrator without a pending exit must remain.'); }
     }
-    public function manage(int $actor, string $currentPassword, string $action, array $input): void
+    public function assignmentSnapshot(int $actor, string $action, int $target, array $activeIds): string
+    {
+        $ids = array_map('intval', $activeIds);
+        sort($ids, SORT_NUMERIC);
+        return hash_hmac('sha256', json_encode(['assignment', $actor, $action, $target, $ids], JSON_THROW_ON_ERROR), $this->auditKey);
+    }
+
+    private function checkAssignmentSnapshot(?string $expected, int $actor, string $action, int $target, array $activeIds): void
+    {
+        if ($expected !== null && !hash_equals($this->assignmentSnapshot($actor, $action, $target, $activeIds), $expected)) {
+            throw new RuntimeException('The assignment form is out of date. Review the current selections before saving again.');
+        }
+    }
+
+    public function manage(int $actor, string $currentPassword, string $action, array $input, ?string $expectedSnapshot = null): void
     {
         $permission=match($action) {
             'save_user','set_active','revoke_sessions'=>'users.manage',
@@ -190,7 +206,7 @@ final class AccessService
         };
         try {
             $this->confirmPassword($actor,$currentPassword);
-            $this->transaction(function() use($actor,$currentPassword,$action,$input,$permission) {
+            $this->transaction(function() use($actor,$currentPassword,$action,$input,$permission,$expectedSnapshot) {
                 $this->requirePrivilege($actor,$permission);
                 $operator=$this->repo->user($actor);
                 if (!$operator || !password_verify($currentPassword,$operator['password_hash'])) { throw new RuntimeException('Confirm your current password to make access changes.'); }
@@ -210,13 +226,13 @@ final class AccessService
                         if ($old['email']!==$email) { $this->repo->run('UPDATE security_password_resets SET consumed_at=UTC_TIMESTAMP() WHERE user_id=? AND consumed_at IS NULL',[$id]); }
                         $this->repo->run('UPDATE security_accounts SET session_version=session_version+1 WHERE user_id=?',[$id]);
                     } else {
-                        $clerkPrivileges=$this->repo->run("SELECT p.code FROM security_privileges p JOIN security_role_privileges rp ON rp.privilege_id=p.id JOIN security_roles r ON r.id=rp.role_id WHERE r.name='clerk'")->fetchAll(\PDO::FETCH_COLUMN);
+                        $clerkPrivileges=$this->repo->run("SELECT p.code FROM security_privileges p JOIN security_role_privileges rp ON rp.active=1 AND rp.privilege_id=p.id JOIN security_roles r ON r.id=rp.role_id WHERE r.name='clerk'")->fetchAll(\PDO::FETCH_COLUMN);
                         if (array_diff($clerkPrivileges,$this->repo->privileges($actor))) { throw new RuntimeException('You cannot create a clerk with privileges you do not hold.'); }
                         $password=(string)($input['password'] ?? ''); $this->passwordPolicy($password);
                         $this->repo->run("INSERT INTO users(name,email,role,password_hash) VALUES(?,?,'clerk',?)",[$name,$email,password_hash($password,PASSWORD_BCRYPT,['cost'=>12])]);
                         $id=(int)$this->repo->db->lastInsertId();
                         $this->repo->run('INSERT INTO security_accounts(user_id,must_change_password) VALUES(?,1)',[$id]);
-                        $this->repo->run("INSERT INTO security_user_roles(user_id,role_id) SELECT ?,id FROM security_roles WHERE name='clerk'",[$id]);
+                        $this->repo->run("INSERT INTO security_user_roles(user_id,role_id,active) SELECT ?,id,1 FROM security_roles WHERE name='clerk'",[$id]);
                     }
                     $after=['name'=>$name,'email'=>$email];
                 } elseif ($action==='set_active' || $action==='revoke_sessions') {
@@ -235,7 +251,7 @@ final class AccessService
                     if ($type==='privilege' && !str_starts_with($name,'custom.')) { throw new RuntimeException('New privilege codes must start with custom.'); }
                     $sql=$type==='role'?'INSERT INTO security_roles(name,description) VALUES(?,?)':'INSERT INTO security_privileges(code,description) VALUES(?,?)';
                     $this->repo->run($sql,[$name,$description]); $id=(int)$this->repo->db->lastInsertId();
-                    if ($type==='privilege') { $this->repo->run("INSERT INTO security_role_privileges(role_id,privilege_id) SELECT id,? FROM security_roles WHERE name='admin'",[$id]); }
+                    if ($type==='privilege') { $this->repo->run("INSERT INTO security_role_privileges(role_id,privilege_id,active) SELECT id,?,1 FROM security_roles WHERE name='admin'",[$id]); }
                     $after=['code'=>$name,'description'=>$description];
                 } elseif ($action==='assign_roles') {
                     if (!$this->repo->user($id)) { throw new RuntimeException('User not found.'); }
@@ -244,12 +260,13 @@ final class AccessService
                     $known=array_map('intval',array_column($roles,'id'));
                     if (array_diff($ids,$known)) { throw new RuntimeException('Unknown role.'); }
                     $actorPrivileges=$this->repo->privileges($actor); $actorIsAdmin=$this->repo->isAdmin($actor);
-                    $before=['role_ids'=>array_map('intval',$this->repo->run('SELECT role_id FROM security_user_roles WHERE user_id=?',[$id])->fetchAll(\PDO::FETCH_COLUMN))];
-                    $this->repo->run('DELETE FROM security_user_roles WHERE user_id=?',[$id]);
+                    $before=['role_ids'=>array_map('intval',$this->repo->run('SELECT role_id FROM security_user_roles WHERE active=1 AND user_id=?',[$id])->fetchAll(\PDO::FETCH_COLUMN))];
+                    $this->checkAssignmentSnapshot($expectedSnapshot,$actor,$action,$id,$before['role_ids']);
+                    $this->repo->run('UPDATE security_user_roles SET active=0 WHERE user_id=? AND active=1',[$id]);
                     foreach($ids as $roleId) {
-                        $codes=$this->repo->run('SELECT p.code FROM security_role_privileges rp JOIN security_privileges p ON p.id=rp.privilege_id WHERE rp.role_id=?',[$roleId])->fetchAll(\PDO::FETCH_COLUMN);
+                        $codes=$this->repo->run('SELECT p.code FROM security_role_privileges rp JOIN security_privileges p ON p.id=rp.privilege_id WHERE rp.active=1 AND rp.role_id=?',[$roleId])->fetchAll(\PDO::FETCH_COLUMN);
                         if (array_diff($codes,$actorPrivileges) || (!$actorIsAdmin && in_array($roleId,array_map('intval',array_column(array_filter($roles,fn($r)=>$r['name']==='admin'),'id')),true))) { throw new RuntimeException('You cannot grant a role above your authority.'); }
-                        $this->repo->run('INSERT INTO security_user_roles(user_id,role_id) VALUES(?,?)',[$id,$roleId]);
+                        $this->repo->run('INSERT INTO security_user_roles(user_id,role_id,active) VALUES(?,?,1) ON DUPLICATE KEY UPDATE active=1',[$id,$roleId]);
                     }
                     $this->repo->run('UPDATE users SET role=? WHERE id=?',[$this->repo->isAdmin($id)?'admin':'clerk',$id]);
                     $this->repo->run('UPDATE security_accounts SET session_version=session_version+1 WHERE user_id=?',[$id]);
@@ -258,16 +275,17 @@ final class AccessService
                     $type='role'; $role=$this->repo->run('SELECT name,system_role FROM security_roles WHERE id=?',[$id])->fetch();
                     if (!$role) { throw new RuntimeException('Role not found.'); }
                     if ($role['name']==='admin') { throw new RuntimeException('The administrator role retains all built-in privileges.'); }
-                    $existingCodes=$this->repo->run('SELECT p.code FROM security_role_privileges rp JOIN security_privileges p ON p.id=rp.privilege_id WHERE rp.role_id=?',[$id])->fetchAll(\PDO::FETCH_COLUMN);
+                    $existingCodes=$this->repo->run('SELECT p.code FROM security_role_privileges rp JOIN security_privileges p ON p.id=rp.privilege_id WHERE rp.active=1 AND rp.role_id=?',[$id])->fetchAll(\PDO::FETCH_COLUMN);
                     if (!$this->repo->isAdmin($actor) && array_diff($existingCodes,$this->repo->privileges($actor))) { throw new RuntimeException('You cannot change a role above your authority.'); }
                     $ids=$this->validatedIds($input['ids'] ?? []);
                     $all=$this->repo->run('SELECT id,code FROM security_privileges')->fetchAll();
                     $selected=array_filter($all,fn($p)=>in_array((int)$p['id'],$ids,true));
                     if (count($selected)!==count($ids) || array_diff(array_column($selected,'code'),$this->repo->privileges($actor))) { throw new RuntimeException('You cannot grant unknown privileges or privileges you do not hold.'); }
-                    $before=['privilege_ids'=>array_map('intval',$this->repo->run('SELECT privilege_id FROM security_role_privileges WHERE role_id=?',[$id])->fetchAll(\PDO::FETCH_COLUMN))];
-                    $this->repo->run('DELETE FROM security_role_privileges WHERE role_id=?',[$id]);
-                    foreach($ids as $privilegeId){$this->repo->run('INSERT INTO security_role_privileges(role_id,privilege_id) VALUES(?,?)',[$id,$privilegeId]);}
-                    $this->repo->run('UPDATE security_accounts SET session_version=session_version+1 WHERE user_id IN (SELECT user_id FROM security_user_roles WHERE role_id=?)',[$id]);
+                    $before=['privilege_ids'=>array_map('intval',$this->repo->run('SELECT privilege_id FROM security_role_privileges WHERE active=1 AND role_id=?',[$id])->fetchAll(\PDO::FETCH_COLUMN))];
+                    $this->checkAssignmentSnapshot($expectedSnapshot,$actor,$action,$id,$before['privilege_ids']);
+                    $this->repo->run('UPDATE security_role_privileges SET active=0 WHERE role_id=? AND active=1',[$id]);
+                    foreach($ids as $privilegeId){$this->repo->run('INSERT INTO security_role_privileges(role_id,privilege_id,active) VALUES(?,?,1) ON DUPLICATE KEY UPDATE active=1',[$id,$privilegeId]);}
+                    $this->repo->run('UPDATE security_accounts SET session_version=session_version+1 WHERE user_id IN (SELECT user_id FROM security_user_roles WHERE active=1 AND role_id=?)',[$id]);
                     $after=['privilege_ids'=>$ids];
                 }
                 $this->assertAdministratorRetained();

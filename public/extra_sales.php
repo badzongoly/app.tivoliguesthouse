@@ -53,6 +53,7 @@ foreach ($rows as $row) {
 
 // CSV export
 if (isset($_GET['export']) && $_GET['export'] === 'csv') {
+  access_audit_export((int)$user['id'], 'extra_sales', ['rows'=>count($rows)]);
   header('Content-Type: text/csv');
   header('Content-Disposition: attachment; filename="extras_sales_export.csv"');
   $out = fopen('php://output', 'w');
@@ -60,13 +61,13 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
   foreach ($rows as $r) {
     fputcsv($out, [
       $r['created_at'],
-      $r['extra_name'],
-      $r['guest_name'],
-      $r['room_name'],
+      access_csv_text($r['extra_name']),
+      access_csv_text($r['guest_name']),
+      access_csv_text($r['room_name']),
       rtrim(rtrim(number_format((float)$r['qty'], 2, '.', ''), '0'), '.'),
       number_format((float)$r['unit_price'], 2, '.', ''),
       number_format((float)$r['line_total'], 2, '.', '')
-    ]);
+    ], ',', '"', '');
   }
   fclose($out);
   exit;
@@ -82,7 +83,7 @@ $qs_str = http_build_query($qs);
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HotelPOS — Extras Sold</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
   <style>
     :root{
       --bg-page:#f7f8fb;
@@ -171,10 +172,13 @@ $qs_str = http_build_query($qs);
           </div>
         </div>
         <div class="mt-2 d-flex justify-content-end">
+          <?php if (in_array('reports.view',$workspace['permissions'],true)): ?>
           <a class="btn btn-outline-light" href="?<?php echo $qs_str ? $qs_str.'&' : ''; ?>export=csv">Export CSV</a>
+          <?php endif ?>
         </div>
       </form>
 
+      <?php if(count($rows)===500):?><p class="alert alert-info">Showing the latest 500 matching sales. Totals and CSV cover these rows. Narrow the date range or select an item to check earlier sales.</p><?php endif?>
       <div class="row g-3 mb-3">
         <div class="col-12 col-md-4">
           <div class="card p-3 h-100">

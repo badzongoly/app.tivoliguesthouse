@@ -54,6 +54,7 @@ final class FinanceAttachment
                 (new PayrollService($a))->detail($actor,$event['kind']==='payroll_draft'?(int)$event['id']:(int)$event['target_id']);
             }
             elseif($kind==='housekeeping'){
+                if (!$r->isAdmin($actor)) throw new PermissionDenied('Room evidence is restricted to administrators.');
                 $event=$r->run("SELECT id,kind,target_id FROM finance_events WHERE id=? AND target_type='housekeeping'",[$id])->fetch();if(!$event)throw new PermissionDenied('You cannot access this room evidence.');
                 (new HousekeepingService($a))->detail($actor,$event['kind']==='hk_started'?(int)$event['id']:(int)$event['target_id']);
             }
@@ -79,6 +80,6 @@ final class FinanceAttachment
             if(!$ext||!preg_match('/^[a-f0-9]{64}$/D',$m['storage_key']??''))throw new RuntimeException('Evidence unavailable.');$path=self::directory().'/'.$m['storage_key'].'.enc';if(!is_file($path)||is_link($path)||is_link(self::directory()))throw new RuntimeException('Evidence unavailable.');
             require_once dirname(__DIR__,2).'/bootstrap/hr.php';$vault=new HrVault(\hr_config()['hr_key']);$cipher=file_get_contents($path,false,null,0,4*1024*1024);if($cipher===false)throw new RuntimeException('Evidence unavailable.');$bytes=$vault->open($cipher,'finance-evidence:'.$kind.':'.$id.':'.$m['storage_key']);
             if(strlen($bytes)!==(int)$m['size']||!hash_equals($m['sha'],hash('sha256',$bytes)))throw new RuntimeException('Evidence integrity check failed.');$a->audit($actor,'finance.evidence_downloaded','finance_'.$kind,(string)$id,'succeeded');return ['bytes'=>$bytes,'mime'=>$m['mime'],'filename'=>'evidence-'.$kind.'-'.$id.'.'.$ext];
-        });}catch(\Throwable $e){$a->audit($actor,'finance.evidence_denied','finance_evidence',null,'denied',['kind'=>in_array($kind,['expense','submission','provider','incident','purchase','stockcount','stockissue','housekeeping','payroll','correction','expensecorrection','cashdiscrepancy','guestcharge','purchasecorrection'],true)?$kind:'invalid']);throw $e;}
+        });}catch(\Throwable $e){$a->audit($actor,'finance.evidence_denied','finance_evidence',$id>0?(string)$id:null,'denied',['kind'=>in_array($kind,['expense','submission','provider','incident','purchase','stockcount','stockissue','housekeeping','payroll','correction','expensecorrection','cashdiscrepancy','guestcharge','purchasecorrection'],true)?$kind:'invalid']);throw $e;}
     }
 }

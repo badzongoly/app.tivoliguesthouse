@@ -225,6 +225,11 @@ $exp_monthly=access_service()->repo->run($sql_exp_monthly,[$filter_start,$filter
 // ----------------------
 if (isset($_GET['export']) && $_GET['export']==='csv') {
   $which = $_GET['which'] ?? 'revenue_daily';
+  if (!in_array($which,['revenue_daily','revenue_weekly','revenue_monthly','expenses_monthly','occupancy_daily','expenses_by_category'],true)) {
+    http_response_code(400);
+    exit('Choose an available report.');
+  }
+  access_audit_export((int)$user['id'], $which, []);
   header('Content-Type: text/csv');
   header('Content-Disposition: attachment; filename="reports_export_'.preg_replace('/[^a-z_]/','',$which).'.csv"');
   $out = fopen('php://output','w');
@@ -252,7 +257,7 @@ if (isset($_GET['export']) && $_GET['export']==='csv') {
       break;
     case 'expenses_by_category':
       fputcsv($out, ['Category','Amount']);
-      foreach ($exp_by_cat as $x) fputcsv($out, [$x['cat'], number_format((float)$x['s'],2,'.','')]);
+      foreach ($exp_by_cat as $x) fputcsv($out, [access_csv_text($x['cat']), number_format((float)$x['s'],2,'.','')], ',', '"', '');
       break;
   }
   fclose($out);
@@ -269,7 +274,7 @@ $qs = $_GET; unset($qs['export'],$qs['which']); $qs_str = http_build_query($qs);
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HotelPOS — Reports</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
   <style>
     :root{
       --bg-page:#f7f8fb;          /* soft light background */
@@ -349,16 +354,16 @@ $qs = $_GET; unset($qs['export'],$qs['which']); $qs_str = http_build_query($qs);
       <form method="get" class="card p-3 mb-3">
         <div class="row g-2 align-items-end">
           <div class="col-12 col-sm-6 col-md-3">
-            <label class="form-label">Start date</label>
-            <input type="date" class="form-control" name="start" value="<?php echo htmlspecialchars($filter_start); ?>">
+            <label class="form-label" for="reports-start">Start date</label>
+            <input id="reports-start" type="date" class="form-control" name="start" value="<?php echo htmlspecialchars($filter_start); ?>">
           </div>
           <div class="col-12 col-sm-6 col-md-3">
-            <label class="form-label">End date</label>
-            <input type="date" class="form-control" name="end" value="<?php echo htmlspecialchars($filter_end); ?>">
+            <label class="form-label" for="reports-end">End date</label>
+            <input id="reports-end" type="date" class="form-control" name="end" value="<?php echo htmlspecialchars($filter_end); ?>">
           </div>
           <div class="col-12 col-sm-6 col-md-3">
-            <label class="form-label">Room</label>
-            <select class="form-select" name="room_id">
+            <label class="form-label" for="reports-room_id">Room</label>
+            <select id="reports-room_id" class="form-select" name="room_id">
               <option value="0">All rooms</option>
               <?php foreach ($rooms_all as $rr): ?>
                 <option value="<?php echo (int)$rr['id']; ?>" <?php echo ($filter_room==(int)$rr['id'])?'selected':''; ?>><?php echo htmlspecialchars($rr['name']); ?></option>
@@ -366,8 +371,8 @@ $qs = $_GET; unset($qs['export'],$qs['which']); $qs_str = http_build_query($qs);
             </select>
           </div>
           <div class="col-12 col-sm-6 col-md-2">
-            <label class="form-label">Status</label>
-            <select class="form-select" name="status">
+            <label class="form-label" for="reports-status">Status</label>
+            <select id="reports-status" class="form-select" name="status">
               <?php $statuses = ['all'=>'All','checked_out'=>'Checked out','cancelled'=>'Cancelled']; foreach($statuses as $k=>$v): ?>
                 <option value="<?php echo $k; ?>" <?php echo ($filter_status===$k)?'selected':''; ?>><?php echo $v; ?></option>
               <?php endforeach; ?>
@@ -558,7 +563,7 @@ $qs = $_GET; unset($qs['export'],$qs['which']); $qs_str = http_build_query($qs);
     <?php include dirname(__DIR__).'/templates/partials/footer.php'; ?>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.js" integrity="sha384-6v90QmS9/d+iHiRNobeYCJN+p/WKobPtPwLJrBayxAjyYXYyzWmXX9/GQBoNDYki" crossorigin="anonymous"></script>
   <script>
     (function(){
       // Sidebar toggle (mobile)

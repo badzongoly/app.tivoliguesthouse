@@ -54,13 +54,32 @@ final class StockIssueService
         foreach($ids as $id){$c=(new StockCountService($this->access,$this->now()))->detail($actor,(int)$id);$l=$c['decision']['data']['lines'][$extra]??null;if($c['status']!=='approved'||!$l||$l['difference']>=0||!in_array($l['reason'],['Damage','Expiry','Missing / Unexplained'],true))continue;$hash=$this->hash([(int)$id,$extra]);if($r->run("SELECT event_id FROM finance_claims WHERE scope='stock_issue_count' AND identity_hash=?",[$hash])->fetchColumn())continue;$rows[]=['id'=>(int)$id,'qty'=>-$l['difference'],'reason'=>$l['reason'],'at'=>$l['counted_at']];}return $rows;
     }
     public function detail(int $actor,int $id):array{
-        $this->permit($actor);$r=$this->access->repo;$root=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.id=? AND e.kind='si_reported' AND e.target_type='stock_issue'",[$id])->fetch();if(!$root)throw new RuntimeException('Stock issue not found.');$root['data']=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);$history=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.target_type='stock_issue' AND e.target_id=? ORDER BY e.id",[(string)$id])->fetchAll();$status='pending';$approval=null;$completion=null;$qty=$root['data']['qty'];
+        $this->permit($actor);$r=$this->access->repo;$root=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.id=? AND e.kind='si_reported' AND e.target_type='stock_issue'",[$id])->fetch();
+        if (!$root || ((int)$root['actor_id'] !== $actor && !$r->isAdmin($actor))) {
+            throw new PermissionDenied('Stock issue unavailable.');
+        }
+        $root['data']=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);$history=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.target_type='stock_issue' AND e.target_id=? ORDER BY e.id",[(string)$id])->fetchAll();$status='pending';$approval=null;$completion=null;$qty=$root['data']['qty'];
         foreach($history as &$e){$e['data']=json_decode($e['payload'],true,512,JSON_THROW_ON_ERROR);switch($e['kind']){case 'si_corrected':$qty=$e['data']['qty_after'];$status=$qty?'pending':'cancelled';$approval=null;break;case 'si_returned':$status='returned';break;case 'si_clarified':$status='pending';break;case 'si_approved':$status='approved';$approval=$e;break;case 'si_completed':$status='completed';$completion=$e;break;}}unset($e);
         $p=$this->position((int)$root['data']['extra_id']);$version=$this->hash([$root,array_column($history,'id')]);$deps=$root['data']['count_id']?$this->countHash($root['data']['count_id'],$root['data']['extra_id']):null;
         return ['qty'=>$qty,'root'=>$root,'history'=>$history,'status'=>$status,'approval'=>$approval,'completion'=>$completion,'position'=>$p,'version'=>$version,'review_token'=>$this->hash([$version,$p['token'],$deps])];
     }
     public function register(int $actor,int $before=0):array{
-        $this->permit($actor);$ids=$this->access->repo->run("SELECT id FROM finance_events WHERE target_type='stock_issue' AND kind='si_reported'".($before?' AND id<?':'').' ORDER BY id DESC LIMIT 51',$before?[$before]:[])->fetchAll(\PDO::FETCH_COLUMN);$more=count($ids)>50;if($more)array_pop($ids);return ['rows'=>array_map(fn($id)=>$this->detail($actor,(int)$id),$ids),'next'=>$more?(int)end($ids):0];
+        $this->permit($actor);
+        $r = $this->access->repo;
+        $query = "SELECT id FROM finance_events WHERE target_type='stock_issue' AND kind='si_reported'";
+        $params = [];
+        if (!$r->isAdmin($actor)) {
+            $query .= ' AND actor_id=?';
+            $params[] = $actor;
+        }
+        if ($before > 0) {
+            $query .= ' AND id<?';
+            $params[] = $before;
+        }
+        $ids = $r->run($query.' ORDER BY id DESC LIMIT 51', $params)->fetchAll(\PDO::FETCH_COLUMN);
+        $more = count($ids) > 50;
+        if ($more) array_pop($ids);
+        return ['rows'=>array_map(fn($id)=>$this->detail($actor,(int)$id),$ids),'next'=>$more?(int)end($ids):0];
     }
     public function execute(int $actor,string $action,array $in,string $key):array{
         try{

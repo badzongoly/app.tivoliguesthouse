@@ -44,7 +44,7 @@ function workspace_context(array $actor): array {
     $permissions=[];$roles=[];$pending=null;
     try {
         $repo=access_service()->repo;
-        $roles=$repo->run('SELECT r.name FROM security_user_roles ur JOIN security_roles r ON r.id=ur.role_id WHERE ur.user_id=? ORDER BY r.name',[(int)$actor['id']])->fetchAll(PDO::FETCH_COLUMN);
+        $roles=$repo->run('SELECT r.name FROM security_user_roles ur JOIN security_roles r ON r.id=ur.role_id WHERE ur.active=1 AND ur.user_id=? ORDER BY r.name',[(int)$actor['id']])->fetchAll(PDO::FETCH_COLUMN);
         if(!$locked) {
             $permissions=$repo->privileges((int)$actor['id']);
             if(array_intersect(['expenses.manage','expenses.submit','expenses.approve'],$permissions)) {
