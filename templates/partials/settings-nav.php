@@ -11,8 +11,11 @@ if($settingsHR)$settingsTabs+=['payments'=>['hr-settings.php','Payment Lists'],'
 if($settingsRooms)$settingsTabs+=['cleaning'=>['cleaning-settings.php','Cleaning Checklist'],'inspection'=>['cleaning-settings.php?type=inspection','Inspection Checklist'],'areas'=>['cleaning-settings.php?type=areas','Audit Areas']];
 if($settingsExtras)$settingsTabs['extras']=['cleaning-settings.php?type=extras','Extra Categories'];
 if($settingsFinanceReady&&!$workspace['locked'])$settingsTabs['notifications']=['reminders.php?page=settings','Notifications'];
+if ($settingsHR && $settingsAdmin && in_array('reports.view', $settingsPermissions, true)) {
+    $settingsTabs['openclaw'] = ['hr-settings.php?section=openclaw', 'OpenClaw'];
+}
 $settingsFile=basename($_SERVER['SCRIPT_NAME']);
-$settingsCurrent=match($settingsFile){'hr-settings.php'=>($section==='documents'?'documents':'payments'),'cleaning-settings.php'=>$kind,default=>'notifications'};
+$settingsCurrent=match($settingsFile){'hr-settings.php'=>($section==='openclaw'?'openclaw':($section==='documents'?'documents':'payments')),'cleaning-settings.php'=>$kind,default=>'notifications'};
 ?>
 <?php require_once dirname(__DIR__).'/partials/directory-search.php';?>
 <link rel="stylesheet" href="<?=access_h(workspace_asset_url('assets/css/settings-workspace.css'))?>">

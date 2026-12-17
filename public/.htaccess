@@ -1,2 +1,4 @@
 Require local
 Options -Indexes
+RewriteEngine On
+RewriteRule ^api/v1/daily-summary$ api/v1/daily-summary.php [END]

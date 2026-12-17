@@ -1,5 +1,10 @@
 <?php
-require_once dirname(__DIR__).'/src/Security/require_login.php';require_once dirname(__DIR__).'/bootstrap/hr.php';
+require_once dirname(__DIR__).'/src/Security/require_login.php';
+if (($_GET['section'] ?? '') === 'openclaw') {
+    require dirname(__DIR__).'/bootstrap/openclaw-settings.php';
+    exit;
+}
+require_once dirname(__DIR__).'/bootstrap/hr.php';
 $actor=(int)$user['id'];$error='';$notice=$_SESSION['hr_settings_notice'] ?? '';unset($_SESSION['hr_settings_notice']);$catalogue=['document'=>[],'momo'=>[],'bank'=>[]];
 $section=($_GET['section'] ?? '')==='documents'?'documents':'payments';
 try{
