@@ -36,15 +36,13 @@
     .app-page .app-account .app-account-name { display: block; max-width: clamp(42px, 17vw, 92px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .app-page .app-account .app-account-name small { display: none; }
 }
-@media screen and (max-width: 600px) {
-    .app-page main label:has(> input:is([type=date], [type=datetime-local], [type=month])) {
-        min-width: 0;
-        max-width: 100%;
-    }
-    .app-page main input:is([type=date], [type=datetime-local], [type=month]) {
-        min-width: 0;
-        max-width: 100%;
+/* Keep native pickers in their grid track, including WebKit's intrinsic date value. */
+@media screen {
+    #workspace-main input:is([type=date], [type=datetime-local], [type=month], [type=time], [type=week]) {
         box-sizing: border-box;
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        inline-size: 100%;
     }
 }
 .app-page [tabindex="0"]:focus-visible {
@@ -91,10 +89,6 @@
     flex-wrap: wrap;
     gap: .75rem;
 }
-#workspace-main form.finance-day-filter[method="get"] {
-    flex-wrap: nowrap;
-    gap: .5rem;
-}
 #workspace-main form[method="get"] > :is(.stay-grid, .expense-grid, .grid) {
     display: contents;
 }
@@ -122,10 +116,29 @@
 #workspace-main form[method="get"] label[hidden] {
     display: none;
 }
-@media (max-width: 600px) {
-    #workspace-main form[method="get"]:is(.oe-filters, .cc-row, .stay-form, .payroll-row:has([name="start"]), .finance-inline:has([name="start"])) {
+@media screen and (min-width: 601px) {
+    /* Leave room for the localized date and calendar icon in compact filters. */
+    #workspace-main form.finance-day-filter[method="get"] label {
+        min-inline-size: min(100%, 10rem);
+    }
+}
+@media screen and (max-width: 600px) {
+    #workspace-main form[method="get"]:is(.oe-filters, .cc-row, .stay-form) {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(min(100%, max(9rem, 40%)), 1fr));
+    }
+    /* A native calendar, its value and an action cannot reliably share a narrow row. */
+    #workspace-main form[method="get"]:has(input:is([type=date], [type=month], [type=week], [type=datetime-local], [type=time])) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+        width: 100%;
+    }
+    /* Preserve Bootstrap gutters when its small columns switch on at 576px. */
+    #workspace-main form[method="get"] .row > .col-12:has(input[type=date]),
+    #workspace-main form.or-filters[method="get"] select,
+    #workspace-main form[method="get"] > p:has(button) > :is(button, a) {
+        width: 100%;
     }
     #workspace-main form[method="get"] > :is(.stay-actions, .si-actions, small, button:last-child, a:not(.oe-button)),
     #workspace-main form[method="get"] > label:has([name="direction"]) {
@@ -135,8 +148,6 @@
     #workspace-main form.stay-form[method="get"] .stay-actions > * {
         flex: 1 1 auto;
     }
-}
-@media (max-width: 430px) {
     #workspace-main form.stay-form[method="get"] .stay-actions > button {
         flex-basis: 100%;
     }

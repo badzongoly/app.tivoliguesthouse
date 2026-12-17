@@ -67,7 +67,7 @@
 <section class="card" id="purchase-action" tabindex="-1"><h2><?=($_GET['mode']??'')==='report'?'Report Cost Without Prior Approval':'Request Before Spending'?></h2><form method="post" enctype="multipart/form-data" data-purchase-form data-confirm="Submit these purchase facts for Eugene’s review?"><?php $report=($_GET['mode']??'')==='report';pur_fields($report?'report':'request');?>
 <fieldset class="pu-grid">
     <legend>Purchase Details</legend>
-    <?php pur_select('Request Type','type',$report?['expense'=>'Operating Expense / Stock Cost Only','provider'=>'Service Provider']:['expense'=>'Operating Expense','stock'=>'Stock Purchase','provider'=>'Service Provider'],is_string($_GET['type']??null)&&(!$report||$_GET['type']!=='stock')?$_GET['type']:'expense');
+    <?php pur_select('Request Type','type',$report?['expense'=>'Expense / Stock Cost Only','provider'=>'Service Provider']:['expense'=>'Operating Expense','stock'=>'Stock Purchase','provider'=>'Service Provider'],is_string($_GET['type']??null)&&(!$report||$_GET['type']!=='stock')?$_GET['type']:'expense');
     pur_select('Category','category_id',array_column($options['categories'],'name','id'));
     pur_input('Purchase / Service','title');?>
 </fieldset>

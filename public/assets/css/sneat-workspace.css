@@ -176,6 +176,11 @@
 .app-page #workspace-main .app-record-list td:is([data-label="Item"],[data-label="Note"]) { overflow-wrap: anywhere; }
 .app-page #workspace-main .pagination { flex-wrap: wrap; }
 .app-page #workspace-main .page-link { display: grid; place-items: center; min-width: 44px; }
+@media screen {
+    /* Bootstrap joins adjacent borders. Keep wrapped page controls separate. */
+    .app-page #workspace-main .pagination { gap: .5rem; }
+    .app-page #workspace-main .pagination .page-link { margin-inline-start: 0; border-radius: .375rem; }
+}
 .app-page #workspace-main .extras-quick-actions { gap: .5rem; }
 .app-page #workspace-main .extras-quick-actions a { padding-inline: .75rem; background: white; border: 1px solid var(--app-line); border-radius: .6rem; }
 @media (max-width: 760px) {
