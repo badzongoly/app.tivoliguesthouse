@@ -2,6 +2,8 @@
 
 Local URL: http://localhost/app.tivoliguesthouse/
 
+See [Owner reports, checkout follow-up and integrations](docs/REPORTING_AND_INTEGRATIONS.md) for the read-only briefing, Revenue Assurance, pending incidentals, OpenClaw setup and verification.
+
 ## Layout
 
 - public/: HTTP endpoints and assets. Existing page URLs are retained through the root .htaccess compatibility rules.
