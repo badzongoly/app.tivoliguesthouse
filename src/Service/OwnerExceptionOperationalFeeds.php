@@ -39,6 +39,31 @@ trait OwnerExceptionOperationalFeeds
             return $this->row('purchase:'.$id,'Approvals','Purchase / Provider Request #'.$id,'Request #'.$id,$this->fallbackPath('purchase',$id),$label,$closed,$ownerStep,$ownerStep?$this->actor:(int)$root['actor_id'],'',$amount,['Request'=>$d['title']??'Original Request','Cost Approval'=>'Approval and actual payment verification remain separate source steps.'],[$root,...$h]);
         });
     }
+    /** Batch the same existence checks as the register. Atypical historical identifiers use its original query. */
+    private function briefingCorrectionLinks(string $type, string $kind, string $prefix): array
+    {
+        [$field,$select] = match ($type) {
+            'receipt_correction'=>['payment_id','SELECT p.id FROM payments p JOIN bookings b ON b.id=p.booking_id JOIN rooms r ON r.id=b.room_id WHERE p.id'],
+            'expense_correction'=>['expense_id','SELECT id FROM expenses WHERE id'],
+            'guest_charge'=>['booking_id','SELECT b.id FROM bookings b JOIN rooms r ON r.id=b.room_id WHERE b.id'],
+            default=>[null,null],
+        };
+        if (!$field) return [];
+        $exists = [];
+        foreach ($this->financeEvents as $event) {
+            if ($event['target_type'] !== $type || !in_array($event['kind'], [$kind,$prefix.'_revised'], true)) continue;
+            $id = $event['data']['proposal'][$field] ?? null;
+            if ((is_int($id) && $id > 0) || (is_string($id) && preg_match('/^[1-9][0-9]{0,17}$/D', $id))) {
+                $exists[$id] = false;
+            }
+        }
+        foreach (array_chunk(array_keys($exists), 500) as $ids) {
+            $marks = implode(',', array_fill(0, count($ids), '?'));
+            $found = $this->access->repo->run($select." IN ($marks)", $ids)->fetchAll(\PDO::FETCH_COLUMN);
+            foreach ($found as $id) $exists[(int)$id] = true;
+        }
+        return $exists;
+    }
     private function correctionFeeds():void{
         $definitions=[
             ['receipt_correction','rc_requested',ReceiptCorrectionService::class,$this->has('bookings.manage'),'Receipt Correction'],
@@ -48,11 +73,19 @@ trait OwnerExceptionOperationalFeeds
         ];
         foreach($definitions as [$type,$kind,$class,$allowed,$label])$this->feed($type,'Corrections',$allowed,function()use($type,$kind,$class,$label){
             $s=new $class($this->access,$this->now());$s->permit($this->actor);$this->journal();$prefix=substr($kind,0,2);
-            $this->roots($type,'Corrections',$type,[$kind],function($id,$root)use($type,$label,$prefix,$s){
+            $links = $this->briefing ? $this->briefingCorrectionLinks($type, $kind, $prefix) : [];
+            $this->roots($type,'Corrections',$type,[$kind],function($id,$root)use($type,$label,$prefix,$s,$links){
                 $d=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);$history=$this->history($type,$id);$status=$this->stateEvents($history,[$prefix.'_revised'=>'pending',$prefix.'_returned'=>'returned',$prefix.'_approved'=>'posted',$prefix.'_rejected'=>'rejected',$prefix.'_withdrawn'=>'withdrawn'],'pending');$proposal=$d['proposal']??throw new RuntimeException('Original correction proposal unavailable.');foreach($history as $e)if($e['kind']===$prefix.'_revised')$proposal=$e['data']['proposal'];
                 $closed=in_array($status,['posted','rejected','withdrawn'],true);$stale=false;
                 {
-                    $exists=match($type){
+                    $sourceId = match ($type) {
+                        'receipt_correction'=>$proposal['payment_id'] ?? null,
+                        'expense_correction'=>$proposal['expense_id'] ?? null,
+                        'guest_charge'=>$proposal['booking_id'] ?? null,
+                        default=>null,
+                    };
+                    $known = is_int($sourceId) || is_string($sourceId) ? ($links[$sourceId] ?? null) : null;
+                    $exists=$known ?? match($type){
                         'receipt_correction'=>$this->access->repo->run('SELECT p.id FROM payments p JOIN bookings b ON b.id=p.booking_id JOIN rooms r ON r.id=b.room_id WHERE p.id=?',[$proposal['payment_id']??0])->fetchColumn(),
                         'expense_correction'=>$this->access->repo->run('SELECT id FROM expenses WHERE id=?',[$proposal['expense_id']??0])->fetchColumn(),
                         'purchase_correction'=>isset($this->sourceIndex[(int)($proposal['source_id']??0)])&&in_array($this->sourceIndex[(int)$proposal['source_id']]['kind'],['purchase_requested','purchase_unapproved','provider_requested'],true),
@@ -67,9 +100,12 @@ trait OwnerExceptionOperationalFeeds
     }
     private function payrollFeed():void{
         $s=new PayrollService($this->access,$this->now());if(!$s->owner($this->actor))throw new \Tivoli\Security\PermissionDenied('Private payroll authority is required.');
-        $this->roots('payroll','Payroll','payroll',['payroll_draft'],function($id)use($s){
-            $c=$s->detail($this->actor,$id);$recovery=(int)$c['recovery_due'];$due=$c['due'];$closed=$c['published_current']&&$recovery===0&&!$c['source_errors'];$state=$recovery>0?'Private Recovery Due · Actual Recovery Workflow Required':($c['source_errors']?'Private Source Review Required':match($c['status']){'draft'=>'Awaiting Preparation','revision'=>'Returned For Revision','review'=>'Payroll Review Required','approved'=>($due>0?'Approved · Staff Payment Due':'Publish Current Statement'),default=>ucwords($c['status'])});
-            return $this->row('payroll:'.$id,'Payroll','Private Payroll #'.$id,'Payroll #'.$id.' · '.$c['root']['data']['period'],$this->fallbackPath('payroll',$id),$closed?'Current Statement Issued':$state,$closed,true,$this->actor,'',$recovery>0?$recovery:($due===null?null:(int)$due),['Privacy'=>'Private owner payroll authority required.','Recovery'=>'A private note cannot record recovered money or authorize a salary deduction.'],[$c['root'],...$c['history']]);
+        $positions = $this->briefing ? $s->briefingPositions($this->actor) : null;
+        $this->roots('payroll','Payroll','payroll',['payroll_draft'],function($id)use($s,$positions){
+            $c = $positions === null ? $s->detail($this->actor,$id)
+                : ($positions[$id] ?? throw new RuntimeException('Payroll evidence unavailable.'));
+            $recovery=(int)$c['recovery_due'];$due=$c['due'];$closed=$c['published_current']&&$recovery===0&&!$c['source_errors'];$state=$recovery>0?'Private Recovery Due · Actual Recovery Workflow Required':($c['source_errors']?'Private Source Review Required':match($c['status']){'draft'=>'Awaiting Preparation','revision'=>'Returned For Revision','review'=>'Payroll Review Required','approved'=>($due>0?'Approved · Staff Payment Due':'Publish Current Statement'),default=>ucwords($c['status'])});
+            return $this->row('payroll:'.$id,'Payroll','Private Payroll #'.$id,'Payroll #'.$id.' · '.($this->briefing ? $c['period'] : $c['root']['data']['period']),$this->fallbackPath('payroll',$id),$closed?'Current Statement Issued':$state,$closed,true,$this->actor,'',$recovery>0?$recovery:($due===null?null:(int)$due),['Privacy'=>'Private owner payroll authority required.','Recovery'=>'A private note cannot record recovered money or authorize a salary deduction.'],$this->briefing ? [] : [$c['root'],...$c['history']]);
         });
     }
     private function stockFeed():void{
@@ -93,11 +129,76 @@ trait OwnerExceptionOperationalFeeds
             $this->add($this->row('recovery:'.$id,'Money','Departure / Guest Recovery · Room '.$b['room_name'],'Stay #'.$id,$this->path('occupancy.php',['booking_id'=>$id],'stay-workspace'),$state,$closed,true,isset($assignment['owner_id'])?(int)$assignment['owner_id']:$this->actor,$assignment['due']??'',$provisional?null:$balance,$facts,$h));
         }
     }
+    /** Only the authorized owner summary needs these three facts. No audit comments or evidence are copied. */
+    private function briefingFindings(array $sources, array $claimed): array
+    {
+        $repo = $this->access->repo;
+        $pending = $found = [];
+        foreach ($sources as [$kind,$id]) {
+            if (isset($claimed[hash('sha256',json_encode([$kind,$id],JSON_THROW_ON_ERROR))])) continue;
+            $pending[$kind][] = $id;
+        }
+        foreach (array_chunk($pending['room'] ?? [], 500) as $ids) {
+            $marks = implode(',', array_fill(0, count($ids), '?'));
+            $rows = $repo->run("SELECT a.id,r.name location,a.result FROM stay_room_audits a
+                JOIN rooms r ON r.id=a.room_id WHERE a.id IN ($marks)", $ids);
+            foreach ($rows->fetchAll() as $row) {
+                if (preg_match('/^[1-9][0-9]{0,17}$/D', (string)$row['id'])) {
+                    $found['room'][$row['id']] = $row + ['legacy_completed'=>false];
+                }
+            }
+        }
+        foreach (array_chunk($pending['area'] ?? [], 500) as $ids) {
+            $marks = implode(',', array_fill(0, count($ids), '?'));
+            $rows = $repo->run("SELECT action,target_id,details FROM security_audit WHERE target_type='area_audit'
+                AND action IN ('stay.area_audit','stay.area_followup') AND target_id IN ($marks) ORDER BY id", $ids);
+            // Same first audit and last follow-up as WeeklyAuditService::source.
+            $audit = $followup = [];
+            foreach ($rows->fetchAll() as $row) {
+                if ($row['action'] === 'stay.area_audit') $audit[$row['target_id']] ??= $row['details'];
+                else $followup[$row['target_id']] = $row['details'];
+            }
+            foreach ($audit as $id=>$json) {
+                if (!preg_match('/^[a-f0-9]{32}$/D', (string)$id)) continue;
+                try {
+                    $original = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+                    $latest = json_decode($followup[$id] ?? $json, true, 512, JSON_THROW_ON_ERROR);
+                    if (!isset($original['area'], $original['result']) || !is_array($latest)) continue;
+                    $found['area'][$id] = ['location'=>$original['area'], 'result'=>$original['result'],
+                        'legacy_completed'=>($latest['status'] ?? '') === 'completed', 'legacy_due_date'=>$latest['due_date'] ?? ''];
+                } catch (\JsonException) {
+                    // A missing projection is surfaced as an unavailable original finding.
+                }
+            }
+        }
+        return $found;
+    }
     private function legacyAuditFeed():void{
         $s=new WeeklyAuditService($this->access,$this->now());$s->requireAuditor($this->actor);$r=$this->access->repo;
         $claimed=array_flip($r->run("SELECT identity_hash FROM finance_claims WHERE scope='weekly_audit_source'")->fetchAll(\PDO::FETCH_COLUMN));$sources=[];foreach($r->run("SELECT id FROM stay_room_audits WHERE result<>'pass' ORDER BY id DESC")->fetchAll(\PDO::FETCH_COLUMN) as $id)$sources[]=['room',(string)$id];
         foreach($r->run("SELECT target_id FROM security_audit WHERE action='stay.area_audit' AND target_type='area_audit' AND JSON_UNQUOTE(JSON_EXTRACT(details,'$.result'))<>'pass' ORDER BY id DESC")->fetchAll(\PDO::FETCH_COLUMN) as $id)$sources[]=['area',$id];
-        foreach($sources as [$kind,$id]){if(isset($claimed[hash('sha256',json_encode([$kind,$id],JSON_THROW_ON_ERROR))]))continue;$key='legacy_'.$kind.':'.$id;$path=$this->path('weekly-audits.php',['page'=>$kind,'source_id'=>$id],'audit-action');try{$c=$s->source($this->actor,$kind,$id);$this->add($this->row($key,'Property','Original Audit Finding · '.$c['location'],'Original '.ucfirst($kind).' Audit #'.$id,$path,$c['legacy_completed']?'Historical Completion Retained':'Confirm Original Finding For Follow-Up',$c['legacy_completed'],true,null,$c['legacy_due_date']??'',null,['Original Comment'=>$c['comment']?:'Not Recorded','Original Owner Note'=>$c['legacy_owner']?:'Not Recorded','Identity'=>'No named assignment or owner verification has been inferred.'],[],[],$c['result']==='unsafe'));}catch(Throwable){$this->coverage['legacy_audits']='unavailable';$this->unavailable($key,'Property','Original Audit · Source Unavailable',$path);}}
+        $summary = $this->briefing ? $this->briefingFindings($sources, $claimed) : null;
+        foreach ($sources as [$kind,$id]) {
+            if (isset($claimed[hash('sha256',json_encode([$kind,$id],JSON_THROW_ON_ERROR))])) continue;
+            $key = 'legacy_'.$kind.':'.$id;
+            $path = $this->path('weekly-audits.php',['page'=>$kind,'source_id'=>$id],'audit-action');
+            try {
+                $c = $summary === null ? $s->source($this->actor,$kind,$id)
+                    : ($summary[$kind][$id] ?? throw new RuntimeException('Audit source unavailable.'));
+                $facts = $this->briefing ? [] : [
+                    'Original Comment'=>$c['comment'] ?: 'Not Recorded',
+                    'Original Owner Note'=>$c['legacy_owner'] ?: 'Not Recorded',
+                    'Identity'=>'No named assignment or owner verification has been inferred.',
+                ];
+                $this->add($this->row($key, 'Property', 'Original Audit Finding · '.$c['location'],
+                    'Original '.ucfirst($kind).' Audit #'.$id, $path,
+                    $c['legacy_completed'] ? 'Historical Completion Retained' : 'Confirm Original Finding For Follow-Up',
+                    $c['legacy_completed'], true, null, $c['legacy_due_date'] ?? '', null, $facts, [], [], $c['result'] === 'unsafe'));
+            } catch (Throwable) {
+                $this->coverage['legacy_audits'] = 'unavailable';
+                $this->unavailable($key,'Property','Original Audit · Source Unavailable',$path);
+            }
+        }
     }
     private function handoverFeed():void{
         (new HandoverService($this->access,$this->now()))->permit($this->actor);$this->journal();
@@ -120,10 +221,23 @@ trait OwnerExceptionOperationalFeeds
     }
     private function providerFeed():void{
         $this->journal();$s=new PurchaseCorrectionService($this->access,$this->now());
-        $this->roots('provider','Approvals','provider',['provider_requested'],function($id,$root)use($s){
+        $positions = $positionError = null;
+        $this->roots('provider','Approvals','provider',['provider_requested'],function($id,$root)use($s,&$positions,&$positionError){
             $d=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);$h=$this->history('request',$id);$state=$this->stateEvents($h,['request_approved'=>'approved','request_rejected'=>'rejected'],'pending');$amount=null;$settled=false;$path=$this->path('finance.php',['page'=>'providers'],'finance-action');
             if($state==='approved'){
-                if(!$s->owner($this->actor))throw new \Tivoli\Security\PermissionDenied('Provider settlement source authority is required.');$c=$s->source($this->actor,'provider',$id);$amount=(int)$c['cost']-(int)$c['paid'];$settled=$amount===0&&!$c['money_blockers'];$path=$this->path('financial-corrections.php',['area'=>'purchases','source_type'=>'provider','source_id'=>$id],'purchase-correction-action');$h=[...$h,...$c['followups']];$state=$c['money_blockers']?'Source Review Required':($amount<0?'Provider Recovery Due':($settled?'Settled At Source':'Provider Payment Due'));
+                if ($this->briefing) {
+                    // Resolve approval-only authority lazily. Pending requests remain visible independently.
+                    if ($positionError) throw $positionError;
+                    if ($positions === null) {
+                        try { $positions = $s->briefingProviders($this->actor); }
+                        catch (Throwable $failure) { $positionError = $failure; throw $failure; }
+                    }
+                    $c = $positions[$id] ?? throw new RuntimeException('Provider source unavailable.');
+                } else {
+                    if (!$s->owner($this->actor)) throw new \Tivoli\Security\PermissionDenied('Provider settlement source authority is required.');
+                    $c = $s->source($this->actor,'provider',$id);
+                }
+                $amount=(int)$c['cost']-(int)$c['paid'];$settled=$amount===0&&!$c['money_blockers'];$path=$this->path('financial-corrections.php',['area'=>'purchases','source_type'=>'provider','source_id'=>$id],'purchase-correction-action');$h=[...$h,...$c['followups']];$state=$c['money_blockers']?'Source Review Required':($amount<0?'Provider Recovery Due':($settled?'Settled At Source':'Provider Payment Due'));
             }
             $own=(int)$root['actor_id']===$this->actor;return $this->row('provider:'.$id,'Approvals','Provider Request #'.$id,'Original Provider Request #'.$id,$path,$state==='pending'&&$own?'Different Authorized Reviewer Required':ucwords($state),$state==='rejected'||$settled,!$own||$state!=='pending',$own&&$state==='pending'?null:$this->actor,'',$amount,['Provider'=>$d['payee']??'Original Provider','Money Control'=>'Payment and recovery stay in the existing provider source workflow.'],[$root,...$h]);
         });

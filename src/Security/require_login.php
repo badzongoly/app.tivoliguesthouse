@@ -1,10 +1,11 @@
 <?php
 require_once dirname(__DIR__,2).'/bootstrap/security.php';
 try {
-    // Background chat refreshes and read acknowledgements must not extend an idle session.
+    // Background requests must not extend an idle session.
     $chatFeed = basename($_SERVER['SCRIPT_NAME'] ?? '') === 'staff-chat.php' && isset($_GET['feed']);
-    access_session(); $user=access_current(!$chatFeed);
-    if ($chatFeed && (!$user || $user['must_change_password'])) {
+    $cooCheck = basename($_SERVER['SCRIPT_NAME'] ?? '') === 'ai-coo.php' && isset($_GET['check']);
+    access_session(); $user=access_current(!$chatFeed && !$cooCheck);
+    if (($chatFeed || $cooCheck) && (!$user || $user['must_change_password'])) {
         http_response_code($user ? 403 : 401);
         exit('Staff sign-in required.');
     }
@@ -16,6 +17,7 @@ try {
         exit;
     }
     $privilege=match($endpoint) {
+        'ai-coo.php'=>'reports.view',
         'occupancy.php'=>(($_GET['section']??null)==='housekeeping'?null:'bookings.manage'),'guest-id.php','handover.php'=>'bookings.manage','dashboard.php'=>'dashboard.view','bookings.php','checkin.php','checkout.php'=>'bookings.manage',
         'rooms.php','fault-attachment.php'=>'rooms.manage','extras.php'=>'extras.manage','stock.php'=>'stock.manage',
         'extra_sales.php'=>'sales.view','reports.php','owner_reports.php'=>'reports.view','payments.php'=>'payments.view',

@@ -127,12 +127,89 @@ final class FinanceService
     public function cash():array{
         $cursor=(int)$this->repo->run('SELECT payment_cursor FROM finance_schema WHERE id=1')->fetchColumn();
         $rows=$this->repo->run("SELECT p.id,p.amount,p.method,p.created_at,r.reference_no,r.actor_id,u.name actor_name,b.guest_name,room.name room_name FROM payments p LEFT JOIN stay_receipts r ON r.payment_id=p.id LEFT JOIN users u ON u.id=r.actor_id JOIN bookings b ON b.id=p.booking_id JOIN rooms room ON room.id=b.room_id WHERE p.id>? ORDER BY p.created_at,p.id",[$cursor])->fetchAll();
-        $rows=\Tivoli\Repository\ReceiptAccounting::project($this->repo,$rows);foreach($rows as $i=>&$row){$position=$row['position'];if($position['method']!=='cash'||$position['amount']<=0){unset($rows[$i]);continue;}$row['amount']=R::decimal($position['amount']);}unset($row);$rows=array_values($rows);
-        foreach($this->events('income_recorded') as $e)if($e['data']['method']==='cash')$rows[]=['id'=>'income:'.$e['id'],'amount'=>R::decimal($e['amount_minor']),'created_at'=>$e['created_at'],'actor_id'=>$e['actor_id'],'actor_name'=>$e['actor_name'],'guest_name'=>$e['data']['payer'],'room_name'=>'Activity: '.$e['data']['activity']];
+        $rows = \Tivoli\Repository\ReceiptAccounting::project($this->repo, $rows);
+        return $this->projectCash($rows);
+    }
+
+    /** Consume the owner's existing transaction projections. Never used to authorize a payment or deposit. */
+    public function briefingCash(int $actor, array $receipts, array $events, array $index): array
+    {
+        if (!$this->repo->db->inTransaction() || !$this->canPostLate($actor)) {
+            throw new PermissionDenied('An owner snapshot is required.');
+        }
+        // Only the cash view requires a matching stay and room. Discrepancies retain all receipts.
+        $rows = array_filter($receipts, static fn($row) => $row['cash_room'] !== null);
+        return $this->projectCash($rows, $events, $index);
+    }
+
+    private function projectCash(array $rows, ?array $journal = null, ?array $resolutionIndex = null): array
+    {
+        foreach ($rows as $i=>&$row) {
+            $position = $row['position'];
+            if ($position['method'] !== 'cash' || $position['amount'] <= 0) {
+                unset($rows[$i]);
+                continue;
+            }
+            $row['amount'] = R::decimal($position['amount']);
+        }
+        unset($row);
+        $rows = array_values($rows);
+        foreach ($this->events('income_recorded') as $e) {
+            if ($e['data']['method'] !== 'cash') continue;
+            $rows[] = ['id'=>'income:'.$e['id'], 'amount'=>R::decimal($e['amount_minor']),
+                'created_at'=>$e['created_at'], 'actor_id'=>$e['actor_id'], 'actor_name'=>$e['actor_name'],
+                'guest_name'=>$e['data']['payer'], 'room_name'=>'Activity: '.$e['data']['activity']];
+        }
         usort($rows,static fn($a,$b)=>strcmp($a['created_at'],$b['created_at'])?:strnatcmp((string)$a['id'],(string)$b['id']));
-        $allEvents=\Tivoli\Repository\ReceiptReallocation::events($this->events());$indexed=\Tivoli\Domain\Finance\CashResolution::index($allEvents);$deposits=[];$confirmed=[];$deposit_positions=[];foreach($allEvents as $e)if($e['kind']==='deposit_recorded'){$deposits[$e['id']]=$e;$position=\Tivoli\Domain\Finance\CashResolution::position('deposit',(int)$e['id'],(int)$e['amount_minor'],$indexed['deposit'][(string)$e['id']]??[],$e['data']['allocations']);$deposit_positions[$e['id']]=$position;if($position['verified']===(int)$e['amount_minor'])$confirmed[(string)$e['id']]=true;}
-        $held=0;$transit=0;$due=0;$overdue=0;$converted=0;
-        foreach($rows as &$r){$r['minor']=R::minor($r['amount']);$r['due']=(new \DateTimeImmutable(substr($r['created_at'],0,10)))->modify('+1 day')->format('Y-m-d');$r['reserved']=0;$r['confirmed']=0;$r['late']=false;foreach($deposits as $id=>$deposit){$allocated=(int)($deposit['data']['allocations'][(string)$r['id']]??0);$resolved=$deposit_positions[$id];$r['reserved']+=$allocated-($resolved['returns'][(string)$r['id']]??0);$verified=(int)($resolved['credits'][(string)$r['id']]??0);$r['confirmed']+=$verified;if($verified&&$deposit['effective_date']>$r['due'])$r['late']=true;}$r['held']=$r['minor']-$r['reserved'];$r['outstanding']=$r['minor']-$r['confirmed'];$held+=$r['held'];$transit+=$r['reserved']-$r['confirmed'];$converted+=$r['confirmed'];if($r['due']<=$this->today())$due+=$r['outstanding'];if($r['due']<$this->today())$overdue+=$r['outstanding'];}
+        $allEvents = $journal ?? \Tivoli\Repository\ReceiptReallocation::events($this->events());
+        $indexed = $resolutionIndex ?? \Tivoli\Domain\Finance\CashResolution::index($allEvents);
+        $deposits = $confirmed = $deposit_positions = [];
+        foreach ($allEvents as $e) {
+            if ($e['kind'] !== 'deposit_recorded') continue;
+            $id = $e['id'];
+            $deposits[$id] = $e;
+            $position = \Tivoli\Domain\Finance\CashResolution::position('deposit', (int)$id,
+                (int)$e['amount_minor'], $indexed['deposit'][(string)$id] ?? [], $e['data']['allocations']);
+            $deposit_positions[$id] = $position;
+            if ($position['verified'] === (int)$e['amount_minor']) $confirmed[(string)$id] = true;
+        }
+
+        // Briefing only. Preserve journal order, including any independently credited or returned parts.
+        $bySource = [];
+        if ($journal !== null) {
+            foreach ($deposits as $id=>$deposit) {
+                $position = $deposit_positions[$id];
+                foreach ($deposit['data']['allocations'] + $position['credits'] + $position['returns'] as $source=>$_) {
+                    $bySource[$source][$id] = $deposit;
+                }
+            }
+        }
+        $held = $transit = $due = $overdue = $converted = 0;
+        foreach ($rows as &$r) {
+            $source = (string)$r['id'];
+            $r['minor'] = R::minor($r['amount']);
+            $r['due'] = (new \DateTimeImmutable(substr($r['created_at'],0,10)))->modify('+1 day')->format('Y-m-d');
+            $r['reserved'] = 0;
+            $r['confirmed'] = 0;
+            $r['late'] = false;
+            $related = $journal === null ? $deposits : ($bySource[$source] ?? []);
+            foreach ($related as $id=>$deposit) {
+                $allocated = (int)($deposit['data']['allocations'][$source] ?? 0);
+                $resolved = $deposit_positions[$id];
+                $r['reserved'] += $allocated - ($resolved['returns'][$source] ?? 0);
+                $verified = (int)($resolved['credits'][$source] ?? 0);
+                $r['confirmed'] += $verified;
+                if ($verified && $deposit['effective_date'] > $r['due']) $r['late'] = true;
+            }
+            $r['held'] = $r['minor'] - $r['reserved'];
+            $r['outstanding'] = $r['minor'] - $r['confirmed'];
+            $held += $r['held'];
+            $transit += $r['reserved'] - $r['confirmed'];
+            $converted += $r['confirmed'];
+            if ($r['due'] <= $this->today()) $due += $r['outstanding'];
+            if ($r['due'] < $this->today()) $overdue += $r['outstanding'];
+        }
+        unset($r);
         return \Tivoli\Domain\Finance\CashCustody::apply(compact('rows','held','transit','due','overdue','converted','deposits','confirmed','deposit_positions'),$allEvents);
     }
     public function execute(int $actor,string $action,array $in,string $key):array{

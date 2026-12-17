@@ -8,7 +8,7 @@
  if(base.origin!==location.origin)return;
  window[singleton]=true;
  const marker='_return_to',ttl=8*60*60*1000;
- const pages=new Set(('index.php dashboard.php owner_reports.php bookings.php checkin.php checkout.php rooms.php extras.php extra_sales.php stock.php payments.php reports.php expenses.php finance.php purchases.php financial-corrections.php payroll.php stock-counts.php stock-issues.php weekly-audits.php occupancy.php housekeeping.php handover.php staff.php hr-settings.php cleaning-settings.php users.php audit.php admin_recovery.php reminders.php owner-exceptions.php auth/change-password.php').split(' '));
+ const pages=new Set(('index.php dashboard.php owner_reports.php bookings.php checkin.php checkout.php rooms.php extras.php extra_sales.php stock.php payments.php reports.php expenses.php finance.php purchases.php financial-corrections.php payroll.php stock-counts.php stock-issues.php weekly-audits.php occupancy.php housekeeping.php handover.php staff.php hr-settings.php cleaning-settings.php users.php audit.php admin_recovery.php reminders.php owner-exceptions.php ai-coo.php auth/change-password.php').split(' '));
  const prefix='tivoli.formReturns:'+base.pathname+':',key=prefix+actor+':'+scope;
  function safe(raw){
   if(typeof raw!=='string'||!raw||raw.length>8192)return null;

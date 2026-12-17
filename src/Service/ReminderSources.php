@@ -21,6 +21,25 @@ final class ReminderSources
         if(!$owner||$owner!==$this->owner())throw new PermissionDenied('Only the designated owner can check shared reminders.');
         if($this->snapshot===null){$data=(new OwnerExceptionService($this->access,$this->now))->reminderSources($owner,$locked);$rows=[];foreach($data['rows'] as $row){if($this->onlyKeys!==null&&!in_array($row['key'],$this->onlyKeys,true))continue;$rows[$row['key']]=$row;}$rows+=$this->routineRows();$this->snapshot=['rows'=>$rows,'coverage'=>$data['coverage']];}return $this->snapshot;
     }
+    /** Independent of the reminder cache. Never use a reduced row for routing or episode decisions. */
+    public function briefing(int $owner): array
+    {
+        if (!$owner || $owner !== $this->owner()) throw new PermissionDenied('Owner required.');
+        $snapshot = OwnerExceptionService::briefingSources($this->access, $owner, $this->now);
+        if (($snapshot['coverage']['weekly'] ?? '') === 'available') {
+            try {
+                foreach ($this->routineRows() as $row) {
+                    if (!$row['resolved']) $snapshot['rows'][] = $row;
+                }
+            } catch (PermissionDenied $denied) {
+                throw $denied;
+            } catch (Throwable $failure) {
+                if (!$this->access->repo->db->inTransaction()) throw $failure;
+                $snapshot['coverage']['routines'] = 'unavailable';
+            }
+        }
+        return $snapshot;
+    }
     public function episode(array $row):string{
         $reopen=0;foreach($row['history']??[] as $e)if(in_array($e['kind'],['cd_reopened','wa_source'],true))$reopen=max($reopen,(int)$e['id']);
         return hash('sha256',json_encode([$row['key'],$row['state'],$row['responsible_id'],$row['decision'],$reopen],JSON_THROW_ON_ERROR));

@@ -53,8 +53,12 @@ final class PayrollService
     }
     private function load(int $actor,int $id):array{
         $this->onlyOwner($actor);$r=$this->access->repo;$root=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.id=? AND e.target_type='payroll' AND e.kind='payroll_draft'",[$id])->fetch();
-        if(!$root)throw new RuntimeException('Payroll record not found.');$root['data']=$this->decode($root);
+        if(!$root)throw new RuntimeException('Payroll record not found.');
         $history=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.target_type='payroll' AND e.target_id=? ORDER BY e.id",[(string)$id])->fetchAll();
+        return $this->projectHistory($id,$root,$history);
+    }
+    private function projectHistory(int $id,array $root,array $history):array{
+        $root['data']=$this->decode($root);
         $status='draft';$prepared=null;$approved=null;$requestId=null;$payments=[];$paid=0;$versions=[];$published=null;
         foreach($history as &$e){$e['data']=$this->decode($e);$d=$e['data'];switch($e['kind']){
             case 'payroll_prepared':$prepared=$d['snapshot'];$versions[]=$e;$status='review';break;
@@ -65,6 +69,61 @@ final class PayrollService
         }}unset($e);
         return $this->projectPayroll(['root'=>$root,'history'=>$history,'status'=>$status,'prepared'=>$prepared,'versions'=>$versions,'approved'=>$approved,'request_id'=>$requestId,'payments'=>$payments,'paid'=>$paid,'due'=>$approved?$approved['net']-$paid:null,'published'=>$published,'version'=>$this->hash([$id,array_column($history,'id')])]);
     }
+    /** Owner briefing only. The caller owns the read-only snapshot and checks access again after it ends. */
+    public function briefingPositions(int $actor):array
+    {
+        $repo = $this->access->repo;
+        if (!$repo->db->inTransaction()) throw new RuntimeException('A briefing snapshot is required.');
+        $this->onlyOwner($actor);
+        if (!in_array('reports.view', $repo->privileges($actor), true)) {
+            throw new PermissionDenied('Report access is required.');
+        }
+
+        // Keep the original actor join and event order. Decode one payroll at a time, never current HR terms.
+        $events = $repo->run("SELECT e.id,e.kind,e.target_id,e.actor_id,e.payload,e.created_at
+            FROM finance_events e JOIN users u ON u.id=e.actor_id
+            WHERE e.target_type='payroll' ORDER BY e.id");
+        $drafts = $history = $positions = [];
+        while ($event = $events->fetch()) {
+            if ($event['kind'] === 'payroll_draft') $drafts[(int)$event['id']] = $event;
+            $target = rtrim((string)$event['target_id'], ' ');
+            if ($target !== '0') $history[$target][] = $event;
+        }
+        // The register requires the HR recipient link. Check its schema once without reading staff rows.
+        // Missing positions let the register show each affected draft as unavailable, even after publication.
+        if ($drafts && (int)$repo->run("SELECT COUNT(*) FROM information_schema.columns
+            WHERE table_schema=DATABASE() AND table_name='hr_staff' AND column_name IN ('id','user_id')")
+            ->fetchColumn() !== 2) {
+            if (!$repo->db->inTransaction()) throw new RuntimeException('The briefing snapshot ended early.');
+            return [];
+        }
+        $draftSources = null;
+        foreach ($drafts as $id => $root) {
+            try {
+                $c = $this->projectHistory($id, $root, $history[$id] ?? []);
+                if (!$c['approved']) {
+                    // Pending drafts depend on the salary source. Never load current salary or wallet terms here.
+                    $draftSources ??= (int)$repo->run("SELECT COUNT(*) FROM information_schema.tables
+                        WHERE table_schema=DATABASE() AND table_name IN ('hr_salary_versions','hr_catalogue')")
+                        ->fetchColumn() === 2;
+                    if (!$draftSources) continue;
+                }
+                $positions[$id] = [
+                    'period'=>$c['root']['data']['period'],
+                    'status'=>$c['status'], 'recovery_due'=>$c['recovery_due'], 'due'=>$c['due'],
+                    'published_current'=>$c['published_current'], 'source_errors'=>(bool)$c['source_errors'],
+                ];
+            } catch (PermissionDenied $denied) {
+                throw $denied;
+            } catch (Throwable $failure) {
+                // The caller's independent draft inventory marks a missing position unavailable.
+                if (!$repo->db->inTransaction()) throw $failure;
+            }
+        }
+        if (!$repo->db->inTransaction()) throw new RuntimeException('The briefing snapshot ended early.');
+        return $positions;
+    }
+
     public function detail(int $actor,int $id):array{
         $c=$this->load($actor,$id);$c['recipient']=$this->recipient((int)$c['root']['data']['staff_id']);$c['current_salary']=null;$c['eligibility_error']='';
         if(!$c['approved'])try{$c['current_salary']=$this->salary((int)$c['root']['data']['staff_id'],$c['root']['data']['period']);}catch(RuntimeException $e){if($e instanceof \PDOException)throw $e;$c['eligibility_error']=$e->getMessage();}

@@ -24,3 +24,7 @@ if ($formReturnActor>0 && session_status()===PHP_SESSION_ACTIVE) {
 <?php if (($layoutPage ?? '') === 'staff-chat'): ?>
 <link rel="stylesheet" href="<?=access_h(workspace_asset_url('assets/css/staff-chat.css'))?>">
 <?php endif ?>
+<?php if (($layoutPage ?? '') === 'ai-coo'): ?>
+<link rel="stylesheet" href="<?=access_h(workspace_asset_url('assets/css/ai-coo.css'))?>">
+<script src="<?=access_h(workspace_asset_url('assets/js/ai-coo.js'))?>" defer></script>
+<?php endif ?>

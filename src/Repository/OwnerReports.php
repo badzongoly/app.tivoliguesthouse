@@ -132,6 +132,47 @@ final class OwnerReports
         return [$sql,$values];
     }
 
+    /** Aggregate-only Daily Overview, receipt channels and posted expenses in the caller's snapshot. */
+    public function briefing(array $f, bool $finance): array
+    {
+        if (!$this->repo->db->inTransaction() || $f['view'] !== 'daily' || $f['end'] >= $f['today']) {
+            throw new \LogicException('A completed day and a report snapshot are required.');
+        }
+        [$receipts, $params] = $this->receiptSource($f, $finance);
+        $costs = ExpenseAccounting::costSql($finance, $f['asOf']);
+        $bookings = DepartureFacts::source($finance);
+        $queries = [
+            'methods' => ["SELECT x.method, COUNT(*) entries,
+                    CASE WHEN COUNT(*)=COUNT(x.minor) THEN SUM(x.minor) END minor
+                FROM ($receipts) x GROUP BY x.method", $params],
+            'expenses' => ["SELECT CASE WHEN COUNT(*)=COUNT(e.amount)
+                    THEN COALESCE(ROUND(SUM(e.amount)*100,0),0) END minor
+                FROM ($costs) e WHERE e.expense_date=?", [$f['end']]],
+            // Count distinct rooms through the last instant of the day, including next-midnight checkouts.
+            'stays' => ["SELECT COUNT(DISTINCT occupied) occupied_rooms, COUNT(occupied) occupied_stays,
+                    COUNT(arrival) arrivals, COUNT(departure) departures
+                FROM (SELECT CASE WHEN b.checkin_at<? AND (b.operational_status='active'
+                        OR (b.operational_status='checked_out' AND b.actual_checkout>=?)) THEN r.id END occupied,
+                    CASE WHEN b.operational_status IN ('active','checked_out')
+                        AND b.checkin_at>=? AND b.checkin_at<? THEN 1 END arrival,
+                    CASE WHEN b.operational_status='checked_out'
+                        AND b.actual_checkout>=? AND b.actual_checkout<? THEN 1 END departure
+                    FROM ($bookings) b JOIN rooms r ON r.id=b.room_id WHERE ".self::ROOMS.") activity",
+                [$f['until'],$f['until'],$f['from'],$f['until'],$f['from'],$f['until']]],
+        ];
+        $result = ['finance'=>$finance];
+        foreach ($queries as $source => [$sql, $values]) {
+            try {
+                $result[$source] = $this->rows($sql, $values);
+            } catch (\PDOException $error) {
+                // Preserve unaffected measures only while still reading the same snapshot.
+                if (!$this->repo->db->inTransaction()) throw $error;
+                $result[$source] = null;
+            }
+        }
+        return $result;
+    }
+
     private function roomChargeRows(bool $finance): string
     {
         return "SELECT d.booking_id,d.room_minor minor,d.posting_at,d.is_adjustment,r.name room

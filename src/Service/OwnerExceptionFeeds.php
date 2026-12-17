@@ -7,16 +7,81 @@ use Tivoli\Security\PermissionDenied;
 trait OwnerExceptionFeeds
 {
     private function collect():void{
-        $f=new FinanceService($this->access,$this->now());
-        $this->feed('journal','Money',true,function()use($f){$this->financeEvents=\Tivoli\Repository\ReceiptReallocation::events($f->events());$this->eventIndex=[];$this->sourceIndex=[];$this->caseEvents=[];foreach($this->financeEvents as $e){$this->eventIndex[$e['target_type']][(string)$e['target_id']][]=$e;$this->sourceIndex[(int)$e['id']]=$e;if(isset($e['data']['case_id'])&&(str_starts_with($e['kind'],'cd_')||in_array($e['kind'],['ra_wallet_in','ra_wallet_out'],true)))$this->caseEvents[(int)$e['data']['case_id']][(int)$e['id']]=$e;}$this->resolutionIndex=\Tivoli\Domain\Finance\CashResolution::index($this->financeEvents);});
-        $this->feed('receipt_positions','Money',true,function(){
-            $rows=$this->access->repo->run('SELECT p.id,p.amount,p.method,p.created_at,s.actor_id,s.reference_no FROM payments p LEFT JOIN stay_receipts s ON s.payment_id=p.id WHERE p.id>(SELECT payment_cursor FROM finance_schema WHERE id=1)')->fetchAll();$this->receipts=[];foreach(\Tivoli\Repository\ReceiptAccounting::project($this->access->repo,$rows) as $r)$this->receipts[(int)$r['id']]=$r;
+        $f = new FinanceService($this->access, $this->now());
+        $this->feed('journal', 'Money', true, function () use ($f) {
+            $this->financeEvents = \Tivoli\Repository\ReceiptReallocation::events(
+                $this->briefing ? $this->briefingJournal() : $f->events()
+            );
+            $this->eventIndex = $this->sourceIndex = $this->caseEvents = [];
+            foreach ($this->financeEvents as $e) {
+                $this->eventIndex[$e['target_type']][(string)$e['target_id']][] = $e;
+                $this->sourceIndex[(int)$e['id']] = $e;
+                if (isset($e['data']['case_id']) && (str_starts_with($e['kind'], 'cd_')
+                    || in_array($e['kind'], ['ra_wallet_in','ra_wallet_out'], true))) {
+                    $this->caseEvents[(int)$e['data']['case_id']][(int)$e['id']] = $e;
+                }
+            }
+            $this->resolutionIndex = \Tivoli\Domain\Finance\CashResolution::index($this->financeEvents);
         });
-        $this->feed('cash','Money',true,function()use($f){$f->permit($this->actor);$this->cash=$f->cash();$this->deadlineIndex=[];foreach($this->cash['rows'] as $row)$this->deadlineIndex[(string)$row['id']]=$row['due'];});
+        $this->feed('receipt_positions', 'Money', true, function () {
+            $extra = $this->briefing ? ', room.id cash_room' : '';
+            $joins = $this->briefing ? ' LEFT JOIN bookings b ON b.id=p.booking_id LEFT JOIN rooms room ON room.id=b.room_id' : '';
+            $sql = "SELECT p.id,p.amount,p.method,p.created_at,s.actor_id,s.reference_no$extra FROM payments p LEFT JOIN stay_receipts s
+                ON s.payment_id=p.id$joins WHERE p.id>(SELECT payment_cursor FROM finance_schema WHERE id=1)";
+            $repo = $this->access->repo;
+            $this->receipts = [];
+            foreach (\Tivoli\Repository\ReceiptAccounting::project($repo, $repo->run($sql)->fetchAll()) as $row) {
+                $this->receipts[(int)$row['id']] = $row;
+            }
+        });
+        $this->feed('cash', 'Money', true, function () use ($f) {
+            $f->permit($this->actor);
+            // Never reuse a partially assembled journal. Fall back to the independent cash reader.
+            $reuse = $this->briefing && $this->coverage['journal'] === 'available'
+                && $this->coverage['receipt_positions'] === 'available';
+            $this->cash = $reuse
+                ? $f->briefingCash($this->actor, $this->receipts, $this->financeEvents, $this->resolutionIndex)
+                : $f->cash();
+            $this->deadlineIndex = [];
+            foreach ($this->cash['rows'] as $row) $this->deadlineIndex[(string)$row['id']] = $row['due'];
+        });
         $this->feed('discrepancy','Money',true,fn()=>$this->discrepancyFeed());
         $this->feed('cash_sources','Money',$this->coverage['cash']==='available',fn()=>$this->cashFeed());
+        if ($this->briefing) $this->receipts = $this->cash = [];
         $this->feed('weekly','Property',$this->has('bookings.manage','rooms.manage'),fn()=>$this->weeklyFeed());
         $this->otherFeeds();
+    }
+
+    /** Page by immutable ID inside one snapshot. Never retain two complete copies of the event payloads. */
+    private function briefingJournal(): array
+    {
+        $events = [];
+        $last = 0;
+        do {
+            $batch = $this->access->repo->run(
+                'SELECT f.id,f.kind,f.actor_id,f.target_type,f.target_id,f.effective_date,f.created_at,f.amount_minor,f.payload
+                 FROM finance_events f JOIN users u ON u.id=f.actor_id WHERE f.id>? ORDER BY f.id LIMIT 512',
+                [$last]
+            )->fetchAll();
+            foreach ($batch as $event) {
+                $last = (int)$event['id'];
+                // Decode every record so corrupt input still makes the source unavailable.
+                $data = json_decode($event['payload'], true, 512, JSON_THROW_ON_ERROR);
+                // Payroll and routine reminders are read by their own authorized adapters.
+                if (in_array($event['target_type'], ['payroll','inventory_cost','period','day'], true)
+                    || str_starts_with($event['target_type'], 'n_')) continue;
+                // The original root is read separately. Its checklist and shift snapshot do not affect status.
+                if (in_array($event['kind'], ['hk_started','handover_submitted'], true)) continue;
+                if ($event['target_type'] === 'stock_count') $data = [];
+                if ($event['kind'] !== 'cost_paid') unset($event['payload']);
+                $event['data'] = $data;
+                $event['amount_minor'] = (int)$event['amount_minor'];
+                $events[] = $event;
+            }
+            $more = count($batch) === 512;
+            unset($batch);
+        } while ($more);
+        return $events;
     }
     private function deadline(array $allocations):string{
         $dues=[];foreach($allocations as $source=>$amount)if(isset($this->deadlineIndex[(string)$source]))$dues[]=$this->deadlineIndex[(string)$source];return $dues?min($dues):'';

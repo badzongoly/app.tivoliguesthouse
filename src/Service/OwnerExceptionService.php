@@ -25,6 +25,7 @@ final class OwnerExceptionService
     private array $timings=[];
     private int $actor=0;
     private string $selectedKey='';
+    private bool $briefing = false;
     public function __construct(private readonly AccessService $access,private readonly ?string $clock=null){}
     private function now():string{return $this->clock??gmdate('Y-m-d H:i:s');}
     public function owner(int $actor):bool{return (new FinanceService($this->access,$this->now()))->canPostLate($actor);}
@@ -37,6 +38,16 @@ final class OwnerExceptionService
     private function money(int $minor):string{return 'GHS '.\Tivoli\Domain\Stay\StayRules::decimal($minor);}
     private function path(string $file,array $query=[],string $anchor=''):string{return $file.($query?'?'.http_build_query($query):'').($anchor?'#'.$anchor:'');}
     private function row(string $key,string $category,string $title,string $reference,string $path,string $state,bool $resolved,bool $decision,?int $responsible=null,string $due='',?int $amount=null,array $facts=[],array $history=[],array $links=[],bool $critical=false):array{
+        // The briefing consumes open cases only. Keep the key of a closed case for duplicate detection.
+        if ($this->briefing) {
+            if ($resolved) return ['key'=>$key, 'resolved'=>true];
+            return [
+                'key'=>$key, 'resolved'=>false, 'category'=>$category, 'title'=>$title, 'reference'=>$reference,
+                'path'=>$path, 'state'=>$state, 'decision'=>$decision, 'responsible_id'=>$responsible,
+                'responsible'=>$this->name($responsible), 'due'=>$due, 'amount_minor'=>$amount,
+                'critical'=>$critical, 'unavailable'=>false, 'facts'=>array_intersect_key($facts, ['Cash Custody'=>true]),
+            ];
+        }
         $activity=[];
         foreach($history as $e){$kind=(string)($e['kind']??$e['action']??'source_recorded');$details=$e['data']??[];$activity[]=['id'=>(int)($e['id']??0),'key'=>$key,'kind'=>$kind,'label'=>trim(ucwords(str_replace('_',' ',preg_replace('/^(stay\.|wa_|cd_|rc_|ec_|pc_|gc_|si_|hk_|payroll_|purchase_|handover_)/','',$kind)))),'actor'=>$e['actor_name']??($e['actor_id']??null?$this->name((int)$e['actor_id']):'Unknown Historical Actor'),'at'=>$e['created_at']??$e['occurred_at']??'','comment'=>(string)($details['reason']??$details['comment']??$details['note']??''),'path'=>$path];}
         usort($activity,fn($a,$b)=>strcmp($b['at'],$a['at'])?:$b['id']<=>$a['id']);
@@ -77,6 +88,18 @@ final class OwnerExceptionService
         'purchase_correction'=>$this->path('financial-corrections.php',['area'=>'purchases','id'=>$id],'purchase-correction-action'),
         'guest_charge'=>$this->path('financial-corrections.php',['area'=>'charges','id'=>$id],'charge-action'),
         default=>''};}
+    /** Isolate the reduced read from ordinary register, reminder and activity consumers. */
+    public static function briefingSources(AccessService $access, int $actor, string $now): array
+    {
+        $reader = new self($access, $now);
+        $reader->briefing = true;
+        if (!in_array('reports.view', $access->repo->privileges($actor), true)) {
+            throw new PermissionDenied('Report access is required.');
+        }
+        $snapshot = $reader->reminderSources($actor, true);
+        $snapshot['rows'] = array_values(array_filter($snapshot['rows'], static fn($row) => !$row['resolved']));
+        return $snapshot;
+    }
     /** Internal reminder generation reuses all source rows, never the display page limit. */
     public function reminderSources(int $actor,bool $locked=false):array{
         if(!$locked){$view=$this->read($actor);return ['rows'=>array_values($this->rows),'coverage'=>$view['coverage']];}

@@ -15,6 +15,90 @@ final class PurchaseCorrectionService
     public function permit(int $actor):void{(new PurchaseService($this->access,$this->now()))->permit($actor);}
     public function owner(int $actor):bool{return (new FinanceService($this->access,$this->now()))->canPostLate($actor)&&(new ExpenseService($this->access))->canManage($actor);}
     private function timestamp(string $v):string{$v=str_replace('T',' ',R::text($v,19,true));if(strlen($v)===16)$v.=':00';$dt=\DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$v,new \DateTimeZone('UTC'));if(!$dt||$dt->format('Y-m-d H:i:s')!==$v||$v>$this->now()||$v<'2000-01-01 00:00:00')throw new RuntimeException('Enter a valid actual UTC time no later than now.');return $v;}
+    private static function payoutIssues(mixed $data, bool $payerExists): array
+    {
+        $issues = [];
+        if (!$payerExists || !($data['actual_paid_at'] ?? null) || !trim($data['evidence'] ?? '')) {
+            $issues[] = 'Actual original payer, time and independent payout evidence are not established.';
+        }
+        if (!in_array($data['method'] ?? '', ['cash','momo'], true)) {
+            $issues[] = 'Historical payout method is unsupported.';
+        }
+        if (($data['method'] ?? '') === 'cash' && ($data['cash_funding'] ?? '') !== 'separate_from_full_sales_deposit') {
+            $issues[] = 'Separate cash funding must be established.';
+        }
+        return $issues;
+    }
+
+    /** Only the settlement measures used by the owner briefing, within its read-only snapshot. */
+    public function briefingProviders(int $actor): array
+    {
+        $repo = $this->access->repo;
+        if (!$repo->db->inTransaction()) throw new RuntimeException('A briefing snapshot is required.');
+        $this->permit($actor);
+        if (!$this->owner($actor) || !in_array('reports.view', $repo->privileges($actor), true)) {
+            throw new PermissionDenied('Provider settlement source authority is required.');
+        }
+
+        $provider = "p.kind='provider_requested' AND p.target_type='provider'";
+        $key = 'CAST(p.id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci';
+        $approvals = $events = $notes = $result = [];
+        // As in source(), only the root and follow-up require the recording user's row.
+        $reviews = $repo->run("SELECT p.id provider_id,p.payload,a.amount_minor
+            FROM finance_events p JOIN users u ON u.id=p.actor_id
+            JOIN finance_events a ON a.target_type='request' AND a.target_id=$key
+            WHERE $provider AND a.kind='request_approved' ORDER BY a.id");
+        while ($row = $reviews->fetch()) $approvals[(int)$row['provider_id']][] = $row;
+        if (!$approvals) return [];
+
+        // Match PurchaseAccounting::entries by both source keys. Isolate malformed evidence to its provider.
+        $links = $repo->run("SELECT p.id provider_id,e.id,e.kind,e.amount_minor,e.payload
+            FROM finance_events p JOIN finance_events e ON e.target_type='request' AND e.target_id=$key
+            WHERE $provider AND (e.kind='cost_paid' OR (e.kind='pc_posted' AND
+                CASE WHEN JSON_VALID(e.payload) THEN JSON_UNQUOTE(JSON_EXTRACT(e.payload,'$.source_type'))='provider'
+                    AND JSON_UNQUOTE(JSON_EXTRACT(e.payload,'$.source_id'))=$key ELSE TRUE END))
+            ORDER BY e.id");
+        while ($row = $links->fetch()) $events[(int)$row['provider_id']][] = $row;
+        $followups = $repo->run("SELECT p.id provider_id,f.payload
+            FROM finance_events p JOIN finance_events f ON f.target_type='purchase_source' AND f.target_id=CONCAT('provider:', $key)
+            JOIN users u ON u.id=f.actor_id WHERE $provider AND f.kind IN ('pc_followup','pc_settled') ORDER BY f.id");
+        while ($row = $followups->fetch()) $notes[(int)$row['provider_id']][] = $row['payload'];
+        // Historical payers may be inactive. Match AccessRepository::user without fetching personal details.
+        $payers = array_fill_keys($repo->run('SELECT u.id FROM users u JOIN security_accounts a ON a.user_id=u.id')
+            ->fetchAll(\PDO::FETCH_COLUMN), true);
+
+        foreach ($approvals as $id => $review) {
+            if (count($review) !== 1) continue;
+            try {
+                json_decode($review[0]['payload'], true, 512, JSON_THROW_ON_ERROR);
+                foreach ($notes[$id] ?? [] as $payload) json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+                $payments = $postings = [];
+                foreach ($events[$id] ?? [] as $event) {
+                    if ($event['kind'] === 'cost_paid') {
+                        $payments[] = $event;
+                    } else {
+                        $event['data'] = json_decode($event['payload'], true, 512, JSON_THROW_ON_ERROR);
+                        $postings[] = $event;
+                    }
+                }
+                $position = A::fold((int)$review[0]['amount_minor'], $payments, 0, $postings);
+                $blocked = false;
+                foreach ($position['payments'] as $payment) {
+                    $data = $payment['data'];
+                    $payer = $data['paid_by'] ?? $data['actual_payer_id'] ?? null;
+                    if (self::payoutIssues($data, $payer && isset($payers[(int)$payer]))) $blocked = true;
+                }
+                $result[$id] = ['cost'=>$position['cost'], 'paid'=>$position['paid'],
+                    'money_blockers'=>$blocked, 'followups'=>[]];
+            } catch (\Throwable) {
+                // The caller marks a missing position unavailable, never settled or unpaid.
+                continue;
+            }
+        }
+        if (!$repo->db->inTransaction()) throw new RuntimeException('The briefing snapshot ended early.');
+        return $result;
+    }
+
     public function source(int $actor,string $type,int $id):array{
         $this->permit($actor);$r=$this->access->repo;$blocks=[];$stockBlocks=[];$expense=null;$movement=null;$extra=null;$qty=0;$stock=null;$context=[];
         if($type==='purchase'){
@@ -27,7 +111,7 @@ final class PurchaseCorrectionService
             $root=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.id=? AND e.kind='provider_requested' AND e.target_type='provider'",[$id])->fetch();if(!$root)throw new RuntimeException('Provider request not found.');if(!$this->owner($actor)&&(int)$root['actor_id']!==$actor)throw new PermissionDenied('Only requester and configured owner may review this provider source.');$root['data']=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);$review=$r->run("SELECT * FROM finance_events WHERE kind='request_approved' AND target_type='request' AND target_id=? ORDER BY id",[(string)$id])->fetchAll();if(count($review)!==1)throw new RuntimeException('Choose an approved provider cost with supported review evidence.');$cost=(int)$review[0]['amount_minor'];if($cost!==(int)$root['amount_minor']||$cost!==(int)$root['data']['payable'])$blocks[]='Original provider cost/payable evidence differs; separate reconciliation is required.';$supplier=$root['data']['payee'];$category=null;$method='momo';$date=$root['effective_date'];$ceiling=$cost;$context=[$root,$review];
         }else throw new RuntimeException('Choose Purchase Request or Legacy Provider.');
         $payments=A::paymentRows($r,$type,$id,$expense);$position=A::position($r,$type,$id,$cost,$payments,$qty,$expense);$moneyBlocks=[];if($type==='purchase'&&$case['settlement_blockers']){$position['paid']=$case['paid'];$position['payable']=max(0,$position['cost']-$case['paid']);$position['supplier_due']=max(0,$case['paid']-$position['cost']);}
-        foreach($position['payments'] as &$payment){$d=$payment['data'];$issues=[];$payer=$d['paid_by']??$d['actual_payer_id']??null;$actual=$d['actual_paid_at']??null;if(!$payer||!$r->user((int)$payer)||!$actual||!trim($d['evidence']??''))$issues[]='Actual original payer, time and independent payout evidence are not established.';if(!in_array($d['method']??'', ['cash','momo'],true))$issues[]='Historical payout method is unsupported.';if(($d['method']??'')==='cash'&&($d['cash_funding']??'')!=='separate_from_full_sales_deposit')$issues[]='Separate cash funding must be established.';
+        foreach($position['payments'] as &$payment){$d=$payment['data'];$payer=$d['paid_by']??$d['actual_payer_id']??null;$issues=self::payoutIssues($d,$payer&&$r->user((int)$payer));
             if($type==='purchase'){$marker=$r->run("SELECT * FROM finance_events WHERE id=? AND kind='purchase_paid' AND target_type='purchase' AND target_id=?",[(int)($d['purchase_payment_id']??0),(string)$id])->fetch();$original=$marker?json_decode($marker['payload'],true,512,JSON_THROW_ON_ERROR):[];if(!$marker||(int)($d['purchase_id']??0)!==$id||(int)($original['amount']??-1)!==$payment['original_amount']||($original['method']??'')!==($d['method']??'')||($original['reference']??'')!==($d['reference']??'')||(int)($original['payer_id']??0)!==(int)$payer)$issues[]='Original purchase payout and settlement links do not reconcile.';$context[]=$marker;}
             $payment['blockers']=$issues;$moneyBlocks=array_merge($moneyBlocks,$issues);
         }unset($payment);

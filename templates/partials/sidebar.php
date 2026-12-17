@@ -12,9 +12,13 @@ $groups=[
  'Money & Review'=>[[$financeMenu,'Finance & Cash','bookings.manage|expenses.submit|expenses.manage|expenses.approve|reports.view|payments.view','money'],['reports.php','Reports','reports.view','report']],
  'Administration'=>[['payroll.php',((new \Tivoli\Service\FinanceService(access_service()))->canPostLate((int)$user['id'])&&in_array('hr.salary',$workspace['permissions'],true))?'Payroll & Payslips':'My Payslips','hr.salary|hr.self','money'],['staff.php','Staff & HR','hr.view|hr.self','users'],['hr-settings.php','Settings','hr.settings','audit'],['users.php','System Access','users.manage|roles.manage|roles.assign|privileges.manage','users'],['audit.php','Audit Trail','audit.view','audit'],['admin_recovery.php','Historical Recovery','recovery.manage','audit']],
 ];
+$canSeeExceptions=(new \Tivoli\Service\OwnerExceptionService(access_service()))->owner((int)$user['id']);
+if ($ownerHome && $canSeeExceptions && getenv('TIVOLI_AI_COO') !== '0') {
+    $groups['Overview'][]=['ai-coo.php','AI COO','reports.view','coo'];
+}
 $groups['Overview'][]=['reminders.php','Reminders','dashboard.view|bookings.manage|reports.view|hr.self|hr.view|users.manage','audit'];
 if ($workspace['chatUnread'] !== null) $groups['Overview'][]=['staff-chat.php','Staff Chat',null,'chat'];
-if((new \Tivoli\Service\OwnerExceptionService(access_service()))->owner((int)$user['id']))$groups['Overview'][]=['owner-exceptions.php','Owner Exceptions','reports.view','audit'];
+if($canSeeExceptions)$groups['Overview'][]=['owner-exceptions.php','Owner Exceptions','reports.view','audit'];
 ?>
 <?php if ($workspace['chatUnread'] !== null || ($layoutPage ?? '') === 'staff-chat'): ?>
 <script src="<?=access_h(workspace_asset_url('assets/js/staff-chat.js'))?>" defer></script>

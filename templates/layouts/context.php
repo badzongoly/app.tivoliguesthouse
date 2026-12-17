@@ -19,6 +19,7 @@ function workspace_context(array $actor): array {
         'extra_sales.php'=>['Extras & Stock','Review sales of products and services.'],
         'stock.php'=>['Stock','Keep supplies ready for the next stay.'],
         'reminders.php'=>['Reminders & Delivery','Your source-linked work and delivery preferences.'],
+        'ai-coo.php'=>['AI COO','Daily briefing, questions and exceptions.'],
         'owner-exceptions.php'=>['Owner Exceptions','Linked open work for the designated owner.'],
         'weekly-audits.php'=>['Weekly Audits & Follow-Ups','Original findings, named responsibility and verified completion.'],
         'housekeeping.php'=>['Check-In & Occupancy','Named cleaning, independent inspection and recorded exceptions.'],
@@ -66,6 +67,7 @@ function workspace_context(array $actor): array {
 }
 function workspace_icon(string $name): string {
     $paths=[
+      'coo'=>'M10 3c1.4 6 3 7 9 9-6 1.5-7.5 3-9 9-1.6-6-3-7.5-9-9 6-2 7.6-3 9-9ZM19 2v5m-2.5-2.5h5M4 17v4m-2-2h4',
       'chat'=>'M21 13a4 4 0 0 1-4 4H9l-6 4V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4ZM7 8h10M7 12h6',
       'today'=>'M3 10 12 3l9 7v11h-6v-7H9v7H3Z',
       'stays'=>'M3 21V5h18v16M7 9h3m4 0h3M7 13h3m4 0h3M10 21v-4h4v4',
