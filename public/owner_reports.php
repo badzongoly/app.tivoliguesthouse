@@ -41,11 +41,10 @@ try {
         if((new \Tivoli\Service\FinanceService(access_service()))->canPostLate((int)$user['id'])&&in_array('hr.salary',access_service()->repo->privileges((int)$user['id']),true))$payrollAttention=(new \Tivoli\Service\PayrollService(access_service()))->attentionCount((int)$user['id']);
         if((new \Tivoli\Service\FinanceService(access_service()))->canPostLate((int)$user['id'])
             &&in_array('bookings.manage',access_service()->repo->privileges((int)$user['id']),true)){
-            $cases=(new \Tivoli\Service\StayService(access_service()))->departureCases((int)$user['id']);
-            $departureIncidentCount=count(array_filter($cases,fn($row)=>!$row['resolved']));
-            $handoverCases=(new \Tivoli\Service\HandoverService(access_service()))->attention((int)$user['id']);$handoverAttention=$handoverCases['pending']+$handoverCases['exceptions']+$handoverCases['cash'];
+            $departureIncidentCount=(new \Tivoli\Service\StayService(access_service()))->unresolvedDepartureCount((int)$user['id']);
+            $handoverAttention=(new \Tivoli\Service\HandoverService(access_service()))->attentionCount((int)$user['id']);
             $purchaseAttention=(new \Tivoli\Service\PurchaseService(access_service()))->attention((int)$user['id'])['count'];
-            $stockCountAttention=(new \Tivoli\Service\StockCountService(access_service()))->attention((int)$user['id'])['count'];
+            $stockCountAttention=(new \Tivoli\Service\StockCountService(access_service()))->attentionCount((int)$user['id']);
             $housekeepingAttention=(new \Tivoli\Service\HousekeepingService(access_service()))->attention((int)$user['id'])['count'];
             $purchaseCorrectionAttention=(new \Tivoli\Service\PurchaseCorrectionService(access_service()))->attentionCount((int)$user['id']);
             $guestChargeAttention=(new \Tivoli\Service\GuestChargeCorrectionService(access_service()))->attentionCount((int)$user['id']);

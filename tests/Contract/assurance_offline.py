@@ -31,6 +31,8 @@ def sources():
         ".htaccess", "public/audit.php", "public/occupancy.php", "public/revenue-assurance.php",
         "public/assets/css/assurance.css", "public/assets/js/assurance.js", "src/Assurance/*.php",
         "src/Security/require_login.php", "src/Service/StayService.php", "src/Service/PendingIncidentals.php",
+        "src/Service/FinanceService.php", "src/Service/FinanceWeeklyReview.php", "src/Service/StockCountService.php",
+        "src/Service/OwnerExceptionService.php", "src/Service/OwnerExceptionFeeds.php", "src/Service/OwnerExceptionOperationalFeeds.php",
         "scripts/assurance-*.php", "templates/assurance/*.php", "templates/stays/pending-incidentals.php",
         "templates/stays/departure-register.php", "templates/stays/index.php", "templates/access/audit.php",
         "templates/layouts/context.php", "templates/partials/sidebar.php", "tests/Contract/apache_routes.py",
@@ -76,6 +78,7 @@ def main():
         "Unit/incidentals", "Unit/incidentals_ui", "Unit/assurance_metrics", "Unit/assurance_rules",
         "Unit/assurance_rules_snapshot", "Unit/assurance_schedule", "Unit/assurance_notice_consent",
         "Unit/assurance_model", "Unit/assurance_merchant", "Unit/assurance_week", "Unit/assurance_storage",
+        "Unit/assurance_register", "Unit/assurance_stock",
     ]:
         run([PHP, "tests/" + name + ".php"])
     run([PHP, "-n", "tests/Unit/assurance_model.php"])

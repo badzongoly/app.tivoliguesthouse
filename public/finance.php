@@ -43,49 +43,71 @@ try{
  if($page==='profit'&&$costingId){$cs=new \Tivoli\Service\InventoryCostingService(access_service());$cs->permit($actor);$costingSelected=$cs->item($actor,$costingId);$costingCounts=access_service()->repo->run("SELECT id,target_id,created_at FROM finance_events WHERE kind='count_approved' AND target_type='stock_count' ORDER BY id DESC LIMIT 100")->fetchAll();}
  if($page==='profit'&&$s->canPostLate($actor))$costingRows=(new \Tivoli\Service\InventoryCostingService(access_service()))->register($actor,is_string($_GET['costing_search']??null)?$_GET['costing_search']:'');
  $notice=is_string($_SESSION['finance_notice']??null)?$_SESSION['finance_notice']:'';unset($_SESSION['finance_notice']);
- $snapshot=access_service()->transaction(function()use($s,$actor,$admin,$page,$start,$period,$date,$today,$salary){
+ $snapshot=access_service()->transaction(function()use($s,$actor,$admin,$page,$start,$period,$date,$today,$salary,$form,$id,$canLog){
+  $grants=$s->repo->privileges($actor);
+  if($s->isAdmin($actor)!==$admin || ($admin&&in_array('hr.salary',$grants,true))!==$salary
+      || in_array('payments.view',$grants,true)!==$canLog)throw new \Tivoli\Security\PermissionDenied('Access changed. Reload Finance to continue.');
+  if($page==='weekly'&&!$s->canPostLate($actor))throw new \Tivoli\Security\PermissionDenied('Only the designated finance owner may view Weekly Reconciliation.');
   $end=min($today,(new DateTimeImmutable($start))->modify($period==='month'?'last day of this month':'+6 days')->format('Y-m-d'));
   $r=$s->repo;
   if($page==='weekly'){
    $review=$s->weeklyReview($start);
-   $cases=(new \Tivoli\Service\StayService(access_service()))->departureCases($actor);
-   $review['departure_incidents']=count(array_filter($cases,fn($row)=>!$row['resolved']));
+   $review['departure_incidents']=(new \Tivoli\Service\StayService(access_service()))->unresolvedDepartureCount($actor);
    $review['assignees']=!$review['close']&&$review['pending']?$r->run('SELECT u.id,u.name FROM users u JOIN security_accounts a ON a.user_id=u.id WHERE a.active=1 ORDER BY u.name,u.id')->fetchAll():[];
    access_service()->audit($actor,'finance.viewed','finance',null,'succeeded',['page'=>$page,'week_start'=>$start]);
    return ['weekly'=>$review];
   }
-  $cash=$s->cash();$cash['custodian_names']=$r->run('SELECT id,name FROM users ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR);$events=array_values(array_filter($s->events(),fn($e)=>!str_starts_with($e['kind'],'cd_')&&!str_starts_with($e['kind'],'ra_')&&!str_starts_with($e['kind'],'gc_')&&!str_starts_with($e['kind'],'pc_')&&$e['kind']!=='payroll_adjustment'&&!in_array($e['target_type'],['payroll','receipt_correction','expense_correction'],true)));
-  if(!$s->canPostLate($actor)){
-   foreach($events as &$privateEvent)unset($privateEvent['data']['snapshot']['stock_costing']);unset($privateEvent);
-   $events=array_values(array_filter($events,fn($event)=>!in_array($event['target_type'],['inventory_cost','handover','purchase','stock_count','housekeeping','receipt_correction'],true)));
-   foreach($events as &$financeEvent)if($financeEvent['kind']==='cost_paid'&&(isset($financeEvent['data']['purchase_id'])||isset($financeEvent['data']['provider_source_id']))){
-    $financeEvent['data']=array_intersect_key($financeEvent['data'],array_flip(['purchase_id','provider_source_id','method','cash_funding']));
-    $financeEvent['data']['private_details']='Purchase / provider evidence is restricted to the requester and designated owner.';
-   }unset($financeEvent);
+  $events=$pager=[];
+  $journal=\Tivoli\Service\FinanceJournal::forPage(access_service(),$actor,$page,$form,$id,(int)($_GET['event_page']??1),$events,$pager);
+  $cash=$s->cash($journal);
+  if($admin && $page==='deposits')$cash['custodian_names']=$r->run('SELECT id,name FROM users ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR);
+  if(!$admin){
+   $cash['rows']=array_values(array_filter($cash['rows'],fn($r)=>(int)$r['actor_id']===$actor||array_key_exists($actor,$r['custody'])));
+   foreach($cash['rows'] as &$cashRow)$cashRow['held']=$cashRow['custody'][$actor]??0;
+   unset($cashRow);
+   $cash['held']=$cash['custodians'][$actor]['held']??0;
   }
-  if($admin&&!$s->canPostLate($actor))$events=array_values(array_filter($events,fn($e)=>($e['data']['workflow']??'')!=='weekly_reconciliation'&&$e['kind']!=='week_case_resolved'));
-  if(!$salary){
-   $privateRequests=[];$privatePayouts=[];
-   foreach($events as $e)if($e['kind']==='payroll_requested')$privateRequests[(string)$e['id']]=true;
-   foreach($events as $e)if($e['kind']==='cost_paid'&&$e['target_type']==='request'&&isset($privateRequests[$e['target_id']]))$privatePayouts[(string)$e['id']]=true;
-   $events=array_values(array_filter($events,fn($e)=>$e['kind']!=='payroll_requested'
-       && !($e['target_type']==='request'&&isset($privateRequests[$e['target_id']]))
-       && !($e['target_type']==='payout'&&isset($privatePayouts[$e['target_id']]))));
+  $staff=$salary&&$form==='payroll_request'?$r->run("SELECT id,staff_no,data FROM hr_staff WHERE status='active' ORDER BY id")->fetchAll():[];
+  $expenses=$admin&&($page==='expenses'||$form==='pay_cost')?$r->run('SELECT e.*,c.name category_name FROM expenses e JOIN expense_categories c ON c.id=e.category_id WHERE e.id>(SELECT expense_cursor FROM finance_schema WHERE id=1) ORDER BY e.id DESC')->fetchAll():[];
+  $purchaseLinks=[];
+  if($page==='expenses'){
+   $posts=$r->run("SELECT target_id,JSON_UNQUOTE(JSON_EXTRACT(payload,'$.expense_id')) expense_id FROM finance_events
+       WHERE kind='purchase_posted' AND target_type='purchase' ORDER BY id");
+   while($post=$posts->fetch()){
+    $expenseId=$post['expense_id'];
+    // Keep the canonical lookup for ambiguous legacy links.
+    if(isset($purchaseLinks[$expenseId]))$purchaseLinks[$expenseId]=\Tivoli\Service\PurchaseService::forExpense($r,(int)$expenseId);
+    else $purchaseLinks[$expenseId]=(int)$post['target_id'];
+   }
   }
-  if(!$admin){$cash['rows']=array_values(array_filter($cash['rows'],fn($r)=>(int)$r['actor_id']===$actor||array_key_exists($actor,$r['custody'])));foreach($cash['rows'] as &$cashRow)$cashRow['held']=$cashRow['custody'][$actor]??0;unset($cashRow);$cash['held']=$cash['custodians'][$actor]['held']??0;$owned=[];foreach($events as $e)if((int)$e['actor_id']===$actor&&in_array($e['kind'],['deposit_recorded','provider_requested','income_recorded'],true))$owned[(string)$e['id']]=true;$events=array_values(array_filter($events,fn($e)=>isset($owned[(string)$e['id']])||(in_array($e['target_type'],['deposit','request','income'],true)&&isset($owned[$e['target_id']])&&in_array($e['kind'],['deposit_confirmed','request_approved','request_rejected','cost_paid','income_completed','receipt_matched'],true))));}
-  $staff=$salary?$r->run("SELECT id,staff_no,data FROM hr_staff WHERE status='active' ORDER BY id")->fetchAll():[];
-  $expenses=$admin?$r->run('SELECT e.*,c.name category_name FROM expenses e JOIN expense_categories c ON c.id=e.category_id WHERE e.id>(SELECT expense_cursor FROM finance_schema WHERE id=1) ORDER BY e.id DESC')->fetchAll():[];
+  $depositCases=[];
+  if($admin && $page==='deposits'){
+   $cases=$r->run("SELECT JSON_UNQUOTE(JSON_EXTRACT(payload,'$.source_id')) source_id FROM finance_events
+       WHERE kind='cd_reported' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.source_type'))='deposit'");
+   while($case=$cases->fetch())$depositCases[$case['source_id']]=true;
+  }
+  $completedIncome=$paidExpenses=$requestStates=[];
+  foreach($events as $event){
+   $target=(int)$event['target_id'];
+   if($event['target_type']==='income' && $event['kind']==='income_completed')$completedIncome[$target]=true;
+   if($event['target_type']==='expense' && $event['kind']==='cost_paid')$paidExpenses[$target]=true;
+   if($event['target_type']==='request'){
+    if($event['kind']==='request_approved')$requestStates[$target]['status']='Approved';
+    if($event['kind']==='request_rejected')$requestStates[$target]['status']='Rejected';
+    if($event['kind']==='cost_paid')$requestStates[$target]['paid']=true;
+   }
+  }
   access_service()->audit($actor,'finance.viewed','finance',null,'succeeded',['page'=>$page,'salary_authorized'=>$salary]);
-  $periodSummary=$admin?$s->summary($page==='daily'?$date:$start,$page==='daily'?$date:$end):[];$costing=[];
+  $periodSummary=$admin?$s->summary($page==='daily'?$date:$start,$page==='daily'?$date:$end,$journal):[];$costing=[];
   if($page==='profit'&&$s->canPostLate($actor)){
    $cs=new \Tivoli\Service\InventoryCostingService(access_service());$cs->permit($actor);$costing=$cs->period($actor,$start,$end,$periodSummary['profit']);
    $saved=$r->run("SELECT kind,payload FROM finance_events WHERE target_type='period' AND target_id=? AND kind IN ('period_locked','period_reopened') ORDER BY id DESC LIMIT 1",[$period.':'.$start])->fetch();if($saved&&$saved['kind']==='period_locked'){$d=json_decode($saved['payload'],true,512,JSON_THROW_ON_ERROR);$costing=isset($d['snapshot']['stock_costing'])?$d['snapshot']['stock_costing']+['retained'=>true]:['saved_missing'=>true];}
   }
-  return ['costing'=>$costing,'payment_log'=>$page==='payments'?\Tivoli\Service\FinancePaymentLog::read(access_service(),$actor,$_GET):[],'income_rows'=>array_values(array_filter($events,fn($e)=>$e['kind']==='income_recorded')),'cash'=>$cash,'events'=>$events,'staff'=>$staff,'expenses'=>$expenses,'summary'=>$periodSummary,'momoDifferences'=>$page==='daily'&&$s->canPostLate($actor)?$s->openMoMoDiscrepancies($date):[],'activation'=>$r->run('SELECT * FROM finance_schema WHERE id=1')->fetch()];
+  return compact('pager','purchaseLinks','depositCases','completedIncome','paidExpenses','requestStates')+['owner'=>$s->canPostLate($actor),'costing'=>$costing,'payment_log'=>$page==='payments'?\Tivoli\Service\FinancePaymentLog::read(access_service(),$actor,$_GET):[],'income_rows'=>array_values(array_filter($events,fn($e)=>$e['kind']==='income_recorded')),'cash'=>$cash,'events'=>$events,'staff'=>$staff,'expenses'=>$expenses,'summary'=>$periodSummary,'momoDifferences'=>$page==='daily'&&$s->canPostLate($actor)?$s->openMoMoDiscrepancies($date,null,$journal):[],'activation'=>$r->run('SELECT * FROM finance_schema WHERE id=1')->fetch()];
  });
  if($page==='weekly')$weekly=$snapshot['weekly'];
  else{
- $costing=$snapshot['costing'];$paymentLog=$snapshot['payment_log'];$incomeRows=$snapshot['income_rows'];$cash=$snapshot['cash'];$events=$snapshot['events'];$staff=$snapshot['staff'];$expenses=$snapshot['expenses'];$data=$snapshot['summary'];$momoDifferences=$snapshot['momoDifferences'];
+ $financeOwner=$snapshot['owner'];$costing=$snapshot['costing'];$paymentLog=$snapshot['payment_log'];$incomeRows=$snapshot['income_rows'];$cash=$snapshot['cash'];$events=$snapshot['events'];$staff=$snapshot['staff'];$expenses=$snapshot['expenses'];$data=$snapshot['summary'];$momoDifferences=$snapshot['momoDifferences'];
  }
 }catch(Throwable $e){if($_SERVER['REQUEST_METHOD']==='POST'){try{access_service()->audit($actor,'finance.form_rejected','finance',null,'denied',['evidence_attempted'=>isset($_FILES['evidence'])]);}catch(Throwable $auditError){http_response_code(503);}}$error=access_error($e);if($e instanceof \Tivoli\Security\PermissionDenied)http_response_code(403);elseif($e instanceof PDOException)http_response_code(503);elseif(!in_array(http_response_code(),[403,409,503],true))http_response_code(400);if($_SERVER['REQUEST_METHOD']==='POST'&&is_string($_POST['operation_key']??null)&&preg_match('/^[a-f0-9]{32}$/D',$_POST['operation_key']))$operationKey=$_POST['operation_key'];}
 function finance_url(array $q=[]):string{return access_url('finance.php?'.http_build_query($q));}

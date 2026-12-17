@@ -54,7 +54,7 @@
 }
 @media print {
   .assurance nav,.assurance .ra-controls,.assurance .ra-print,.assurance #history,
-  .app-page .sidebar,.app-page .navtop,.app-page .app-sidebar,.app-page .app-topbar,.app-page .app-header,.app-page footer {display:none!important}
+  .app-page .sidebar,.app-page .navtop,.app-page .app-sidebar,.app-page .app-topbar,.app-page footer {display:none!important}
   .app-page .content,.app-page main,.assurance {margin:0!important;padding:0!important;max-width:none!important;width:100%!important}
   .assurance {font-size:10pt;color:#000}
   .assurance .ra-body {display:block}

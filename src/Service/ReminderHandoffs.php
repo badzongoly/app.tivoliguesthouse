@@ -6,10 +6,21 @@ use Tivoli\Security\PermissionDenied;
 trait ReminderHandoffs
 {
     private ?array $cashSnapshot=null;
-    private function cashData():array{return $this->cashSnapshot??=(new FinanceService($this->access,$this->now))->cash();}
+    private function cashRow(string $id): ?array
+    {
+        if ($this->cashSnapshot === null) {
+            $rows = [];
+            foreach ((new FinanceService($this->access,$this->now))->cash()['rows'] as $row) {
+                $key = str_replace(':','-',(string)$row['id']);
+                $rows[$key] ??= ['available'=>$row['available'], 'outstanding'=>$row['outstanding'], 'due'=>$row['due']];
+            }
+            $this->cashSnapshot = $rows;
+        }
+        return $this->cashSnapshot[$id] ?? null;
+    }
     public function cashRecipients(int $owner,string $key):array{
         if($owner!==$this->owner())throw new PermissionDenied('Owner source authority is required.');if(!str_starts_with($key,'cash:'))return [];$id=substr($key,5);
-        foreach($this->cashData()['rows'] as $row)if(str_replace(':','-',(string)$row['id'])===$id)return array_map('intval',array_keys(array_filter($row['available'],fn($n)=>$n>0)));return [];
+        return array_map('intval',array_keys(array_filter($this->cashRow($id)['available'] ?? [],fn($n)=>$n>0)));
     }
     private function handoffRow(string $key,string $title,string $path):array{return ['key'=>$key,'category'=>'Original Source Handoff','title'=>$title,'state'=>$title,'path'=>$path,'resolved'=>false,'actionable'=>false,'decision'=>false,'responsible_id'=>null,'due'=>'','critical'=>false,'unavailable'=>false,'history'=>[]];}
     private function knownHandoff(int $actor,string $key):?array{
@@ -24,7 +35,7 @@ trait ReminderHandoffs
             return array_replace($this->handoffRow($key,'Recorded MoMo Payment','finance.php?page=payments'),['resolved'=>true]);
         }
         if(str_starts_with($key,'cash:')){
-            $id=substr($key,5);foreach($this->cashData()['rows'] as $row)if(str_replace(':','-',(string)$row['id'])===$id&&array_sum($row['available'])===0&&$row['outstanding']>0)return $this->handoffRow($key,'Cash Dispatched · Original Deposit Obligation Retained','finance.php?page=deposits#finance-action');
+            $id=substr($key,5);$row=$this->cashRow($id);if($row&&array_sum($row['available'])===0&&$row['outstanding']>0)return $this->handoffRow($key,'Cash Dispatched · Original Deposit Obligation Retained','finance.php?page=deposits#finance-action');
             if(ctype_digit($id)){$p=\Tivoli\Repository\ReceiptAccounting::position($this->access->repo,(int)$id);if($p['position']['method']==='momo')return $this->handoffRow($key,'Receipt Reclassified At Source · View Payment','finance.php?page=payments');}
         }
         return null;

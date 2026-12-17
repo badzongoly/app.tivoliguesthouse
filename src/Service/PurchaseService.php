@@ -43,8 +43,21 @@ final class PurchaseService
         $root=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.id=? AND e.target_type='purchase' AND e.kind IN ('purchase_requested','purchase_unapproved')",[$id])->fetch();
         if(!$root)throw new RuntimeException('Purchase request not found.');
         if((int)$root['actor_id']!==$actor&&!$this->owner($actor))throw new PermissionDenied('Only the requester and designated owner may view this purchase.');
-        $root['data']=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);$d=$root['data'];
         $history=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.target_type='purchase' AND e.target_id=? ORDER BY e.id",[(string)$id])->fetchAll();
+        return $this->purchaseDetail($id,$root,$history);
+    }
+    private function readPurchases(int $actor,array $ids):\Generator{
+        $owner=$this->owner($actor);
+        foreach(\Tivoli\Repository\WorkflowHistory::pages($this->access->repo,'purchase',$ids) as $id=>[$root,$history]){
+            if((int)$root['actor_id']!==$actor&&!$owner)throw new PermissionDenied('Only the requester and designated owner may view this purchase.');
+            yield $this->purchaseDetail($id,$root,$history);
+        }
+        $this->permit($actor);
+        if($owner)$this->onlyOwner($actor);
+    }
+    private function purchaseDetail(int $id,array $root,array $history):array{
+        $r=$this->access->repo;
+        $root['data']=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);$d=$root['data'];
         $status=$root['kind']==='purchase_unapproved'?'exception':'pending';$limit=0;$approval=null;$change=null;$commitment=null;$receipt=$d['receipt']??null;$expenseId=null;$stockMovement=null;$paid=0;$payments=[];$clarifications=[];$scope=['supplier'=>$d['supplier'],'purpose'=>$d['purpose']];
         foreach($history as &$event){$event['data']=json_decode($event['payload'],true,512,JSON_THROW_ON_ERROR);$p=$event['data'];
             switch($event['kind']){
@@ -68,7 +81,7 @@ final class PurchaseService
     public function register(int $actor,int $before=0):array{
         $this->permit($actor);$where=$this->owner($actor)?'':' AND actor_id=?';$params=$this->owner($actor)?[]:[$actor];if($before>0){$where.=' AND id<?';$params[]=$before;}
         $ids=$this->access->repo->run("SELECT id FROM finance_events WHERE target_type='purchase' AND kind IN ('purchase_requested','purchase_unapproved')".$where.' ORDER BY id DESC LIMIT 51',$params)->fetchAll(\PDO::FETCH_COLUMN);$more=count($ids)>50;if($more)array_pop($ids);
-        return ['rows'=>array_map(fn($id)=>$this->detail($actor,(int)$id),$ids),'next'=>$more?(int)end($ids):0];
+        return ['rows'=>iterator_to_array($this->readPurchases($actor,$ids),false),'next'=>$more?(int)end($ids):0];
     }
     public function forHandover(int $actor):array{
         $this->permit($actor);$ids=$this->access->repo->run("SELECT id FROM finance_events WHERE actor_id=? AND target_type='purchase' AND kind IN ('purchase_requested','purchase_unapproved') ORDER BY id",[$actor])->fetchAll(\PDO::FETCH_COLUMN);$rows=[];
@@ -76,7 +89,7 @@ final class PurchaseService
     }
     public function attention(int $actor):array{
         $this->permit($actor);$this->onlyOwner($actor);$rows=[];$ids=$this->access->repo->run("SELECT id FROM finance_events WHERE target_type='purchase' AND kind IN ('purchase_requested','purchase_unapproved') ORDER BY id DESC")->fetchAll(\PDO::FETCH_COLUMN);
-        foreach($ids as $id){$c=$this->detail($actor,(int)$id);if(in_array($c['status'],['pending','change','declared','exception','disputed'],true)||($c['status']==='posted'&&($c['settlement_blockers']||$c['paid']!==$c['receipt']['cost'])))$rows[]=$c;}
+        foreach($this->readPurchases($actor,$ids) as $c){if(in_array($c['status'],['pending','change','declared','exception','disputed'],true)||($c['status']==='posted'&&($c['settlement_blockers']||$c['paid']!==$c['receipt']['cost'])))$rows[]=$c;}
         return ['rows'=>$rows,'count'=>count($rows)];
     }
     public static function forExpense(\Tivoli\Repository\AccessRepository $r,int $expense):int{

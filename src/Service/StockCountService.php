@@ -49,12 +49,21 @@ final class StockCountService
         return ['expected'=>$raw-$hold['held'],'on_hand'=>$raw,'held'=>$hold['held'],'held_issues'=>$hold['issues']??[],'hold_token'=>$hold['token'],'cursor'=>$rows?(int)end($rows)['id']:0,'hash'=>$this->hash($rows),'rows'=>$rows];
     }
     private function load(int $actor,int $id):array{
-        $this->permit($actor);$r=$this->access->repo;
+        $this->permit($actor);
+        $root=$this->countRoot($id);
+        if((int)$root['actor_id']!==$actor&&!$this->owner($actor))throw new PermissionDenied('Only the counter and designated owner may view this count.');
+        return $this->countHistory($id,$root);
+    }
+    private function countRoot(int $id):array{
+        $r=$this->access->repo;
         $root=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.id=? AND e.kind='count_started' AND e.target_type='stock_count'",[$id])->fetch();
         if(!$root)throw new RuntimeException('Stock count not found.');
-        if((int)$root['actor_id']!==$actor&&!$this->owner($actor))throw new PermissionDenied('Only the counter and designated owner may view this count.');
+        return $root;
+    }
+    private function countHistory(int $id,array $root,?array $history=null):array{
+        $r=$this->access->repo;
         $root['data']=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);$lines=$root['data']['items'];$status='counting';$decision=null;
-        $history=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.target_type='stock_count' AND e.target_id=? ORDER BY e.id",[(string)$id])->fetchAll();
+        $history??=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.target_type='stock_count' AND e.target_id=? ORDER BY e.id",[(string)$id])->fetchAll();
         foreach($history as &$e){$e['data']=json_decode($e['payload'],true,512,JSON_THROW_ON_ERROR);$d=$e['data'];
             switch($e['kind']){
                 case 'count_window':$lines[$d['extra_id']]['window']=$d['window'];$lines[$d['extra_id']]['complete']=false;break;
@@ -71,8 +80,14 @@ final class StockCountService
         if($status==='counting'&&count(array_filter($lines,fn($l)=>!empty($l['complete'])))===count($lines))$status='ready';
         return ['root'=>$root,'lines'=>$lines,'history'=>$history,'status'=>$status,'decision'=>$decision,'version'=>$this->hash([$id,array_column($history,'id')])];
     }
-    private function comparison(array $line,int $extra):array{
-        $p=$this->position($extra);$window=$line['window'];$old=[];$after=[];$delta=0;$adjustment=false;
+    private function comparison(array $line,int $extra,?array &$cache=null):array{
+        $p=$cache[$extra] ?? $this->position($extra);
+        // Only snapshot reads supply a cache. Compare each count's own window and evidence every time.
+        if ($cache!==null && !isset($cache[$extra]) && count($p['rows'])<=128) {
+            if (count($cache)>=16) unset($cache[array_key_first($cache)]);
+            $cache[$extra]=$p;
+        }
+        $window=$line['window'];$old=[];$after=[];$delta=0;$adjustment=false;
         foreach($p['rows'] as $m){if((int)$m['id']<=$window['cursor'])$old[]=$m;else{
             $after[]=$m;$text=(string)$m['qty'];$delta+=match($m['movement_type']){'out'=>-R::quantity($text),'in'=>R::quantity($text),'adjustment'=>(str_starts_with($text,'-')?-1:1)*R::quantity(ltrim($text,'-')),default=>throw new RuntimeException('Unknown movement type requires owner investigation.')};
             if($m['movement_type']==='adjustment')$adjustment=true;
@@ -82,14 +97,31 @@ final class StockCountService
         return ['expected'=>$window['expected'],'difference'=>$difference,'later'=>$delta,'current'=>$p['on_hand'],'held'=>$p['held'],'projected'=>$projected,'stale'=>$adjustment,'integrity'=>$integrity,'position_hash'=>$p['hash'],'cursor'=>$p['cursor']];
     }
     public function detail(int $actor,int $id):array{
-        $c=$this->load($actor,$id);$positions=[];
+        return $this->detailForCount($this->load($actor,$id));
+    }
+
+    /** One owner report snapshot. Never retain count evidence or positions between calls. */
+    public function assuranceFindings(int $actor,array $ids,\Tivoli\Assurance\InvestigationRules $rules):void
+    {
+        if (!$this->access->repo->db->inTransaction()) throw new RuntimeException('An active assurance snapshot is required.');
+        $this->permit($actor);
+        if (!$this->owner($actor)) throw new PermissionDenied('Only the designated owner may review all counts.');
+        $cache=[];
+        foreach ($ids as $id) {
+            $count=$this->countHistory($id,$this->countRoot($id));
+            $rules->stock($id,$this->detailForCount($count,$cache));
+        }
+    }
+
+    private function detailForCount(array $c,?array &$cache=null):array{
+        $positions=[];
         $c['blind']=count(array_filter($c['lines'],fn($l)=>!empty($l['complete'])))!==count($c['lines']);
         if($c['blind']){
             foreach($c['lines'] as &$l){unset($l['window']);}unset($l);
             foreach($c['history'] as &$e){if(in_array($e['kind'],['count_window','count_line'],true)){$e['data']=['extra_id'=>$e['data']['extra_id']];$e['payload']='{}';}}unset($e);
         }else{
             foreach($c['lines'] as $extra=>&$l){if(empty($l['complete']))continue;
-                try{$cmp=$this->comparison($l,(int)$extra)+['available'=>true];}
+                try{$cmp=$this->comparison($l,(int)$extra,$cache)+['available'=>true];}
                 catch(RuntimeException $e){if($e instanceof \PDOException)throw $e;$cmp=['expected'=>$l['window']['expected'],'difference'=>$l['qty']-$l['window']['expected'],'later'=>null,'current'=>null,'projected'=>null,'stale'=>true,'integrity'=>false,'position_hash'=>null,'cursor'=>null,'available'=>false];}
                 // Approval's own movement is an adjustment; use its frozen decision for history.
                 if($c['status']==='approved'){if($cmp['later']!==null)$cmp['later']-=$c['decision']['data']['lines'][$extra]['difference'];$cmp['projected']=$cmp['current'];$cmp['stale']=false;}
@@ -99,20 +131,65 @@ final class StockCountService
         $c['review_token']=$this->hash([$c['version'],$positions]);
         return $c;
     }
+    /** Page-sized reads of the original actor-linked events. No state survives this call. */
+    private function countRows(int $actor,array $ids,bool $owner,bool $statusOnly=false):\Generator{
+        $r=$this->access->repo;
+        $cache=$r->db->inTransaction()?[]:null;
+        foreach(array_chunk($ids,50) as $page){
+            $marks=implode(',',array_fill(0,count($page),'?'));
+            $roots=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id
+                WHERE e.id IN ($marks) AND e.kind='count_started' AND e.target_type='stock_count'",$page)->fetchAll();
+            $roots=array_column($roots,null,'id');
+            foreach($page as $id){
+                if(!isset($roots[$id]))throw new RuntimeException('Stock count not found.');
+                if(!$owner && (int)$roots[$id]['actor_id']!==$actor)throw new PermissionDenied('Only the counter and designated owner may view this count.');
+            }
+            $history=[];
+            $events=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id
+                WHERE e.target_type='stock_count' AND e.target_id IN ($marks) ORDER BY e.id",array_map('strval',$page));
+            while($e=$events->fetch())$history[$e['target_id']][]=$e;
+            foreach($page as $id){
+                $c=$this->countHistory((int)$id,$roots[$id],$history[$id]??[]);
+                unset($history[$id],$roots[$id]);
+                yield $statusOnly?$c['status']:$this->detailForCount($c,$cache);
+            }
+        }
+        if($ids){
+            $this->permit($actor);
+            if($owner&&!$this->owner($actor))throw new PermissionDenied('Only the designated owner may review all counts.');
+        }
+    }
+
     public function register(int $actor,int $before=0):array{
-        $this->permit($actor);$where=$this->owner($actor)?'':' AND actor_id=?';$params=$this->owner($actor)?[]:[$actor];
+        $this->permit($actor);$owner=$this->owner($actor);
+        $where=$owner?'':' AND actor_id=?';$params=$owner?[]:[$actor];
         if($before>0){$where.=' AND id<?';$params[]=$before;}
         $ids=$this->access->repo->run("SELECT id FROM finance_events WHERE target_type='stock_count' AND kind='count_started'".$where.' ORDER BY id DESC LIMIT 51',$params)->fetchAll(\PDO::FETCH_COLUMN);
         $more=count($ids)>50;if($more)array_pop($ids);
-        return ['rows'=>array_map(fn($id)=>$this->detail($actor,(int)$id),$ids),'next'=>$more?(int)end($ids):0];
+        return ['rows'=>iterator_to_array($this->countRows($actor,$ids,$owner),false),'next'=>$more?(int)end($ids):0];
+    }
+
+    private function attentionIds(int $actor,bool $own):array{
+        $this->permit($actor);if(!$own&&!$this->owner($actor))throw new PermissionDenied('Only the designated owner may review all counts.');
+        $where=$own?' AND root.actor_id=?':'';
+        return $this->access->repo->run("SELECT root.id FROM finance_events root WHERE root.target_type='stock_count' AND root.kind='count_started'".$where." AND (SELECT state.kind FROM finance_events state WHERE state.target_type='stock_count' AND state.target_id=CAST(root.id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AND state.kind IN ('count_submitted','count_disputed','count_clarified','count_recount','count_superseded','count_cancelled','count_approved') ORDER BY state.id DESC LIMIT 1) IN ('count_submitted','count_disputed','count_clarified','count_recount') ORDER BY root.id DESC",$own?[$actor]:[])->fetchAll(\PDO::FETCH_COLUMN);
+    }
+    private static function needsReview(string $status):bool{
+        return in_array($status,['submitted','disputed','recount'],true);
     }
     public function attention(int $actor,bool $own=false):array{
-        $this->permit($actor);if(!$own&&!$this->owner($actor))throw new PermissionDenied('Only the designated owner may review all counts.');
-        // Select open statuses before loading quantity histories; closed counts stay in the register.
-        $where=$own?' AND root.actor_id=?':'';
-        $ids=$this->access->repo->run("SELECT root.id FROM finance_events root WHERE root.target_type='stock_count' AND root.kind='count_started'".$where." AND (SELECT state.kind FROM finance_events state WHERE state.target_type='stock_count' AND state.target_id=CAST(root.id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AND state.kind IN ('count_submitted','count_disputed','count_clarified','count_recount','count_superseded','count_cancelled','count_approved') ORDER BY state.id DESC LIMIT 1) IN ('count_submitted','count_disputed','count_clarified','count_recount') ORDER BY root.id DESC",$own?[$actor]:[])->fetchAll(\PDO::FETCH_COLUMN);$rows=[];
-        foreach($ids as $id){$c=$this->detail($actor,(int)$id);if(in_array($c['status'],['submitted','disputed','recount'],true))$rows[]=$c;}
+        $ids=$this->attentionIds($actor,$own);
+        $rows=[];
+        foreach($this->countRows($actor,$ids,!$own) as $c)if(self::needsReview($c['status']))$rows[]=$c;
         return ['rows'=>$rows,'count'=>count($rows)];
+    }
+
+    /** Dashboard counts use the same validated history. Quantity comparisons never change status. */
+    public function attentionCount(int $actor):int{
+        $ids=$this->attentionIds($actor,false);
+        $count=0;
+        foreach($this->countRows($actor,$ids,true,true) as $status)if(self::needsReview($status))++$count;
+        return $count;
     }
     public function execute(int $actor,string $action,array $input,string $key):array{
         try{

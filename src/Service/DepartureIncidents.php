@@ -23,9 +23,14 @@ trait DepartureIncidents
         $report=$this->repo->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id
             WHERE e.kind='departure_reported' AND e.target_type='booking' AND e.target_id=?".($reportId?' AND e.id=?':'')." ORDER BY e.id DESC LIMIT 1",$reportId?[(string)$booking,$reportId]:[(string)$booking])->fetch();
         if(!$report)return null;
-        $report['data']=json_decode($report['payload'],true,512,JSON_THROW_ON_ERROR);
         $history=$this->repo->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id
             WHERE e.target_type='departure_incident' AND e.target_id=? ORDER BY e.id",[(string)$report['id']])->fetchAll();
+        return self::departureState($report,$history);
+    }
+
+    private static function departureState(array $report,array $history): array
+    {
+        $report['data']=json_decode($report['payload'],true,512,JSON_THROW_ON_ERROR);
         $status='pending';$secured=(bool)$report['data']['room_cleared'];$assignment=null;
         foreach($history as &$event){
             $event['data']=json_decode($event['payload'],true,512,JSON_THROW_ON_ERROR);
@@ -66,11 +71,68 @@ trait DepartureIncidents
             $booking=$this->repo->run('SELECT * FROM bookings WHERE id=?',[$row['id']])->fetch();
             $bill=$this->bill($booking);
             $row['case']=$case;$row['bill']=$bill;
-            $row['resolved']=$case['status']==='retracted'||($case['status']==='confirmed'&&$bill['balance']===0&&$case['secured']);
+            $row['resolved']=self::departureResolved($case,$bill['balance']);
             $result[]=$row;
         }
         $this->access->audit($actor,'stay.departure_cases_viewed','booking',null,'succeeded',['cases'=>count($result)]);
         return $result;
+    }
+
+    private static function departureResolved(array $case, mixed $balance): bool
+    {
+        return $case['status']==='retracted'||($case['status']==='confirmed'&&$balance===0&&$case['secured']);
+    }
+
+    public function unresolvedDepartureCount(int $actor): int
+    {
+        return $this->departureReview($actor,false)['count'];
+    }
+
+    /** Handover uses only current status, identity and the provisional flag. */
+    public function departureTaskRows(int $actor): array
+    {
+        return $this->departureReview($actor,true)['tasks'];
+    }
+
+    private function departureReview(int $actor,bool $forTasks): array
+    {
+        $this->access->requirePrivilege($actor,'bookings.manage');
+        $count=0;
+        $tasks=[];
+        if(!(new FinanceService($this->access))->installed())return compact('count','tasks');
+        $name=$forTasks?',b.guest_name':'';
+        // Select the latest report with its original actor, as in departureRecord().
+        $bookings=$this->repo->run("SELECT b.id,b.checkin_at,b.checkout_at,b.rate_per_night,e.report_id$name
+            FROM (SELECT f.target_id,MAX(CASE WHEN u.id IS NOT NULL THEN f.id END) report_id
+                FROM finance_events f LEFT JOIN users u ON u.id=f.actor_id
+                WHERE f.kind='departure_reported' AND f.target_type='booking' GROUP BY f.target_id) e
+            JOIN bookings b ON e.target_id=CAST(b.id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci
+            JOIN rooms r ON r.id=b.room_id ORDER BY b.id DESC")->fetchAll();
+        foreach(array_chunk($bookings,250) as $page){
+            $ids=array_column($page,'report_id');
+            $marks=implode(',',array_fill(0,count($ids),'?'));
+            $reports=$this->repo->run("SELECT id,payload FROM finance_events WHERE id IN ($marks)
+                AND kind='departure_reported' AND target_type='booking'",$ids)->fetchAll();
+            $reports=array_column($reports,null,'id');
+            $events=$this->repo->run("SELECT e.target_id,e.kind,e.payload FROM finance_events e JOIN users u ON u.id=e.actor_id
+                WHERE e.target_type='departure_incident' AND e.target_id IN ($marks) ORDER BY e.id",array_map('strval',$ids));
+            $history=[];
+            while($event=$events->fetch())$history[$event['target_id']][]=$event;
+            foreach($page as $booking){
+                $id=$booking['report_id'];
+                if(!isset($reports[$id]))throw new RuntimeException('Departure report not available.');
+                $case=self::departureState($reports[$id],$history[$id]??[]);
+                // A balance can change the decision only after confirmation and room security.
+                $balance=$case['status']==='confirmed'&&$case['secured']?$this->bill($booking)['balance']:null;
+                if(self::departureResolved($case,$balance))continue;
+                ++$count;
+                if($forTasks)$tasks[]=['id'=>$booking['id'],'guest_name'=>$booking['guest_name'],'resolved'=>false,
+                    'case'=>['status'=>$case['status']],
+                    'bill'=>['provisional'=>in_array($case['status'],['pending','disputed'],true)]];
+            }
+        }
+        $this->access->audit($actor,'stay.departure_cases_viewed','booking',null,'succeeded',['cases'=>count($bookings)]);
+        return compact('count','tasks');
     }
 
     private function incidentRoomHeld(int $room): bool

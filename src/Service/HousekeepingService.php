@@ -35,8 +35,12 @@ final class HousekeepingService
     }
     private function load(int $actor,int $id):array{
         $this->permit($actor);$r=$this->access->repo;$root=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.id=? AND e.kind='hk_started' AND e.target_type='housekeeping'",[$id])->fetch();
-        if(!$root)throw new RuntimeException('Housekeeping attempt not found.');$root['data']=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);
+        if(!$root)throw new RuntimeException('Housekeeping attempt not found.');
         $history=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.target_type='housekeeping' AND e.target_id=? ORDER BY e.id",[(string)$id])->fetchAll();
+        return $this->attempt($id,$root,$history);
+    }
+    private function attempt(int $id,array $root,array $history):array{
+        $root['data']=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);
         $status='cleaning';$step=0;$done=[];$comment='';$exception=null;$inspections=[];$reviews=[];
         foreach($history as &$e){$e['data']=json_decode($e['payload'],true,512,JSON_THROW_ON_ERROR);$d=$e['data'];
             switch($e['kind']){
@@ -53,12 +57,84 @@ final class HousekeepingService
         return compact('root','history','status','step','done','comment','exception','inspections','reviews','followups')+['version'=>$this->hash([$id,array_column($history,'id')])];
     }
     public function detail(int $actor,int $id):array{
-        $c=$this->load($actor,$id);$d=$c['root']['data'];
-        try{$view=$this->room($actor,(int)$d['room_id']);$f=$view['facts'];$current=$view['latest']===$id;
-            $expected=match($c['status']){'cleaning','returned'=>['dirty','cleaning'],'inspection'=>['dirty','awaiting_inspection'],'released'=>['vacant','ready'],default=>null};
-            $valid=$current&&$expected&&hash_equals($d['cycle'],$f['cycle'])&&!$f['occupied']&&!$f['blocked']&&$f['status']===$expected[0]&&$f['ready_state']===$expected[1];
-        }catch(RuntimeException $e){if($e instanceof \PDOException||$e instanceof PermissionDenied)throw $e;$view=['facts'=>null,'latest'=>0,'token'=>''];$current=false;$valid=false;}
+        $c=$this->load($actor,$id);
+        try{return $this->withRoom($c,$this->room($actor,(int)$c['root']['data']['room_id']));}
+        catch(RuntimeException $e){if($e instanceof \PDOException||$e instanceof PermissionDenied)throw $e;return $this->withRoom($c,null);}
+    }
+    private function withRoom(array $c,?array $view):array{
+        $d=$c['root']['data'];
+        $view??=['facts'=>null,'latest'=>0,'token'=>''];
+        $f=$view['facts'];$current=$view['latest']===(int)$c['root']['id'];
+        $expected=match($c['status']){'cleaning','returned'=>['dirty','cleaning'],'inspection'=>['dirty','awaiting_inspection'],'released'=>['vacant','ready'],default=>null};
+        $valid=$current&&$expected&&hash_equals($d['cycle'],$f['cycle'])&&!$f['occupied']&&!$f['blocked']&&$f['status']===$expected[0]&&$f['ready_state']===$expected[1];
         return $c+['room'=>$view,'current'=>$current,'valid'=>(bool)$valid];
+    }
+
+    /** The caller has selected at most one page of authorized IDs in its read transaction. */
+    private function pageAttempts(array $ids):array{
+        if(!$ids)return [];
+        $r=$this->access->repo;
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $roots=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id
+            WHERE e.id IN ($marks) AND e.kind='hk_started' AND e.target_type='housekeeping'",$ids)->fetchAll();
+        $roots=array_column($roots,null,'id');
+        $events=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id
+            WHERE e.target_type='housekeeping' AND e.target_id IN ($marks) ORDER BY e.id",array_map('strval',$ids));
+        $byAttempt=$cases=[];
+        while($e=$events->fetch())$byAttempt[$e['target_id']][]=$e;
+        foreach($ids as $id){
+            if(!isset($roots[$id]))throw new RuntimeException('Housekeeping attempt not found.');
+            $cases[$id]=$this->attempt((int)$id,$roots[$id],$byAttempt[$id]??[]);
+        }
+        return $cases;
+    }
+
+    /** Only board and history reads use this projection. Writers still call housekeepingRoom(). */
+    private function pageRooms(array $ids):array{
+        if(!$ids)return [];
+        $r=$this->access->repo;
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $textIds=array_map('strval',$ids);
+        $reported=\Tivoli\Repository\DepartureFacts::reported('b');
+        $rooms=$r->run("SELECT r.id,r.name,r.type,r.status,COALESCE(s.ready_state,'unverified') ready_state,
+                EXISTS(SELECT 1 FROM bookings b WHERE b.room_id=r.id AND b.status='active' AND NOT ($reported)) occupied,
+                EXISTS(SELECT 1 FROM stay_faults f WHERE f.room_id=r.id AND f.priority='Critical' AND f.status<>'closed') blocked
+            FROM rooms r LEFT JOIN stay_room_settings s ON s.room_id=r.id WHERE r.id IN ($marks)",$ids)->fetchAll();
+        $latest=$incidents=$bookings=$faults=$out=[];
+        $attempts=$r->run("SELECT JSON_UNQUOTE(JSON_EXTRACT(payload,'$.room_id')) room_id,MAX(id) latest
+            FROM finance_events WHERE target_type='housekeeping' AND kind='hk_started'
+            AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.room_id')) IN ($marks) GROUP BY JSON_UNQUOTE(JSON_EXTRACT(payload,'$.room_id'))",$textIds);
+        while($row=$attempts->fetch())$latest[$row['room_id']]=(int)$row['latest'];
+        $reports=$r->run("SELECT DISTINCT JSON_UNQUOTE(JSON_EXTRACT(payload,'$.room_id')) FROM finance_events
+            WHERE kind='departure_reported' AND target_type='booking'
+            AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.room_id')) IN ($marks)",$textIds)->fetchAll(\PDO::FETCH_COLUMN);
+        foreach($reports as $room)$incidents[(int)$room]=true;
+        // Keep the precise key order and value types in the existing room-cycle hash.
+        $rows=$r->run("SELECT room_id,id,status,checkin_at,checkout_at FROM bookings WHERE room_id IN ($marks) ORDER BY id",$ids);
+        while($row=$rows->fetch()){
+            $room=$row['room_id'];unset($row['room_id']);
+            if(!isset($incidents[$room]))$bookings[$room][]=$row;
+        }
+        $rows=$r->run("SELECT room_id,id,status,repair_at,closed_at FROM stay_faults WHERE priority='Critical' AND room_id IN ($marks) ORDER BY id",$ids);
+        while($row=$rows->fetch()){
+            $room=$row['room_id'];unset($row['room_id']);
+            if(!isset($incidents[$room]))$faults[$room][]=$row;
+        }
+        $stays=new StayService($this->access,$this->now());
+        foreach($rooms as $facts){
+            $id=(int)$facts['id'];
+            if(isset($incidents[$id])){
+                $facts=$stays->housekeepingRoom($id);
+            }else{
+                $facts['occupied']=(bool)$facts['occupied'];
+                $facts['blocked']=$facts['blocked']||$facts['status']==='maintenance'||$facts['ready_state']==='blocked';
+                $facts['cycle']=$this->hash([$bookings[$id]??[],$faults[$id]??[],[]]);
+                unset($bookings[$id],$faults[$id]);
+            }
+            $last=$latest[$id]??0;
+            $out[$id]=['facts'=>$facts,'latest'=>$last,'token'=>$this->hash([$facts,$last])];
+        }
+        return $out;
     }
 
     /** Read-only Room Board projection; all writes still use the guarded service. */
@@ -68,10 +144,21 @@ final class HousekeepingService
         $ids=[];foreach($roots as $row){$d=json_decode($row['payload'],true,512,JSON_THROW_ON_ERROR);$latest[(int)$d['room_id']]=['id'=>(int)$row['id'],'actor'=>(int)$row['actor_id'],'cycle'=>$d['cycle'],'status'=>'cleaning'];$ids[]=(string)$row['id'];}
         $states=[];
         if($ids){$marks=implode(',',array_fill(0,count($ids),'?'));foreach($r->run("SELECT target_id,kind,payload FROM finance_events WHERE target_type='housekeeping' AND target_id IN ($marks) AND kind IN ('hk_completed','hk_inspected','hk_superseded') ORDER BY id",$ids)->fetchAll() as $row){$d=json_decode($row['payload'],true,512,JSON_THROW_ON_ERROR);$states[$row['target_id']]=match($row['kind']){'hk_completed'=>'inspection','hk_inspected'=>$d['decision']==='release'?'released':'returned',default=>'superseded'};}}
+        $check=[];
+        foreach($rooms as $room){
+            $id=(int)$room['id'];
+            if(!isset($latest[$id])||!empty($room['booking_id'])||!empty($room['blocked'])
+                ||$room['status']==='maintenance'||in_array($room['ready_state'],['blocked','ready'],true))continue;
+            if($room['ready_state']==='awaiting_inspection'||($states[$latest[$id]['id']]??'cleaning')==='cleaning')$check[]=$id;
+        }
+        $cycles=[];
+        foreach(array_chunk($check,50) as $page){
+            foreach($this->pageRooms($page) as $id=>$row)$cycles[$id]=$row['facts']['cycle'];
+        }
         $out=[];foreach($rooms as $room){$id=(int)$room['id'];$a=$latest[$id]??null;if($a)$a['status']=$states[(string)$a['id']]??'cleaning';
             $blocked=!empty($room['blocked'])||$room['status']==='maintenance'||$room['ready_state']==='blocked';
             $state=!empty($room['booking_id'])?'occupied':($blocked?'blocked':($room['ready_state']==='ready'?'ready':($room['ready_state']==='awaiting_inspection'?'inspection':($a&&$a['status']==='cleaning'?'cleaning':'needs_cleaning'))));
-            if($a&&in_array($state,['cleaning','inspection'],true)&&!hash_equals($a['cycle'],(new StayService($this->access,$this->now()))->housekeepingRoom($id)['cycle']))$state='needs_cleaning';
+            if($a&&in_array($state,['cleaning','inspection'],true)&&!hash_equals($a['cycle'],$cycles[$id]??throw new RuntimeException('Room cycle unavailable.')))$state='needs_cleaning';
             $action=null;$form='';
             if($state==='needs_cleaning')$action='Start Cleaning';
             elseif($state==='cleaning'){$action=$a&&$a['actor']===$actor?'Continue Cleaning':'View Cleaning';$form=$a&&$a['actor']===$actor?'clean':'';}
@@ -98,13 +185,36 @@ final class HousekeepingService
 
     public function board(int $actor,int $before=0):array{
         $this->permit($actor);$ids=$this->access->repo->run('SELECT id FROM rooms'.($before?' WHERE id<?':'').' ORDER BY id DESC LIMIT 51',$before?[$before]:[])->fetchAll(\PDO::FETCH_COLUMN);$more=count($ids)>50;if($more)array_pop($ids);$rows=[];
-        foreach($ids as $id){$room=$this->room($actor,(int)$id);$room['attempt']=$room['latest']?$this->detail($actor,$room['latest']):null;$rows[]=$room;}
+        if($ids && $this->access->repo->db->inTransaction()){
+            $rooms=$this->pageRooms($ids);
+            $cases=$this->pageAttempts(array_values(array_unique(array_filter(array_column($rooms,'latest')))));
+            foreach($ids as $id){
+                $room=$rooms[$id]??throw new RuntimeException('Room not found.');
+                $room['attempt']=$room['latest']?$this->withRoom($cases[$room['latest']],$room):null;
+                $rows[]=$room;
+            }
+            $this->permit($actor);
+        }else{
+            foreach($ids as $id){$room=$this->room($actor,(int)$id);$room['attempt']=$room['latest']?$this->detail($actor,$room['latest']):null;$rows[]=$room;}
+        }
         return ['rows'=>$rows,'next'=>$more?(int)end($ids):0];
     }
     public function history(int $actor,int $before=0):array{
         $this->permit($actor);$allActors=$this->access->repo->isAdmin($actor);$scope=$allActors?'':' AND actor_id=?';$params=$allActors?[]:[$actor];if($before)$params[]=$before;
         $ids=$this->access->repo->run("SELECT id FROM finance_events WHERE target_type='housekeeping' AND kind='hk_started'".$scope.($before?' AND id<?':'').' ORDER BY id DESC LIMIT 51',$params)->fetchAll(\PDO::FETCH_COLUMN);$more=count($ids)>50;if($more)array_pop($ids);
-        return ['rows'=>array_map(fn($id)=>$this->detail($actor,(int)$id),$ids),'next'=>$more?(int)end($ids):0];
+        return ['rows'=>$this->casePage($actor,$ids),'next'=>$more?(int)end($ids):0];
+    }
+    private function casePage(int $actor,array $ids):array{
+        if($ids && $this->access->repo->db->inTransaction()){
+            $cases=$this->pageAttempts($ids);
+            $rooms=$this->pageRooms(array_values(array_unique(array_map(static fn($c)=>(int)$c['root']['data']['room_id'],$cases))));
+            $rows=[];
+            foreach($cases as $c)$rows[]=$this->withRoom($c,$rooms[(int)$c['root']['data']['room_id']]??null);
+            $this->permit($actor);
+        }else{
+            $rows=array_map(fn($id)=>$this->detail($actor,(int)$id),$ids);
+        }
+        return $rows;
     }
     public function attention(int $actor):array{
         $this->permit($actor);if(!$this->owner($actor))throw new PermissionDenied('Only Eugene can review housekeeping exceptions.');
@@ -122,12 +232,21 @@ final class HousekeepingService
         }
         $ids=$this->access->repo->run("SELECT id FROM finance_events WHERE target_type='housekeeping' AND kind='hk_started' ORDER BY id DESC")->fetchAll(\PDO::FETCH_COLUMN);
         $ids=array_values(array_filter($ids,function($id)use($metadata){$state=$metadata[(string)$id]??null;return $state&&($state['pending']||array_diff_key($state['self'],$state['reviewed']));}));$requests=[];$followups=[];
-        foreach($ids as $id){$c=$this->detail($actor,(int)$id);if($c['valid']&&$c['status']==='inspection'&&($c['exception']['status']??'')==='pending')$requests[]=$c;foreach($c['followups'] as $inspection)$followups[]=['case'=>$c,'inspection'=>$inspection];}
+        foreach(array_chunk($ids,50) as $page)foreach($this->casePage($actor,$page) as $c){if($c['valid']&&$c['status']==='inspection'&&($c['exception']['status']??'')==='pending')$requests[]=$c;foreach($c['followups'] as $inspection)$followups[]=['case'=>$c,'inspection'=>$inspection];}
         return ['requests'=>$requests,'followups'=>$followups,'count'=>count($requests)+count($followups)];
     }
     public function tasks(int $actor):array{
-        $this->permit($actor);$ids=$this->access->repo->run("SELECT id FROM finance_events WHERE target_type='housekeeping' AND kind='hk_started' AND actor_id=? ORDER BY id",[$actor])->fetchAll(\PDO::FETCH_COLUMN);$rows=[];
-        foreach($ids as $id){$c=$this->detail($actor,(int)$id);if($c['current']&&in_array($c['status'],['cleaning','inspection','returned'],true))$rows[]=$c;}return $rows;
+        $this->permit($actor);
+        // A later cleaner's attempt also supersedes this actor's old task.
+        $ids=$this->access->repo->run("SELECT e.id FROM finance_events e JOIN (
+            SELECT MAX(id) id FROM finance_events WHERE target_type='housekeeping' AND kind='hk_started'
+            GROUP BY JSON_UNQUOTE(JSON_EXTRACT(payload,'$.room_id'))) latest ON latest.id=e.id
+            WHERE e.actor_id=? ORDER BY e.id",[$actor])->fetchAll(\PDO::FETCH_COLUMN);
+        $rows=[];
+        foreach(array_chunk($ids,50) as $page)foreach($this->casePage($actor,$page) as $c){
+            if($c['current']&&in_array($c['status'],['cleaning','inspection','returned'],true))$rows[]=$c;
+        }
+        return $rows;
     }
     private function ensureRoom(array $c):void{if(!$c['valid'])throw new RuntimeException('Room occupancy, safety or attempt state changed. Review the current room and start a fresh cleaning attempt if needed.');}
     private function identifiers(array $list):array{return array_merge([], ...array_map(fn($s)=>array_column($s['items'],'id'),$list['sections']));}

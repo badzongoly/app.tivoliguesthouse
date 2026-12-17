@@ -65,6 +65,12 @@ try{hd(fn()=>hc($other,'inspect',$input,$key),'Required audit failure rolls back
 ha($s->detail($other,$id)['status']==='inspection'&&$r->run('SELECT ready_state FROM stay_room_settings WHERE room_id=?',[$room])->fetchColumn()==='awaiting_inspection','Failed audit retains previous room readiness');
 hc($other,'inspect',$input,$key);$out=hc($other,'inspect',$input,$key);ha($out['replayed'],'Same operation retries replay without second release');
 $proof=\Tivoli\Service\FinanceAttachment::validate("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF",'room.pdf');$room=hrm();$id=hs($staff,$room);$sections=$s->detail($staff,$id)['root']['data']['cleaning']['sections'];foreach($sections as $i=>$sec)$out=hc($staff,'progress',hv($staff,$id)+['direction'=>$i===count($sections)-1?'complete':'next','done'=>json_encode(hdone($id,$staff)),'verified'=>'1']+($i===count($sections)-1?['_evidence'=>$proof]:[]));
-ha(\Tivoli\Service\FinanceAttachment::download($a,$other,'housekeeping',$out['event_id'])['bytes']===$proof['bytes'],'Authorized housekeeping staff downloads protected room evidence');
+try{
+    \Tivoli\Service\FinanceAttachment::download($a,$other,'housekeeping',$out['event_id']);
+    throw new LogicException('A non-admin downloaded protected room evidence.');
+}catch(\Tivoli\Security\PermissionDenied){
+    ha(!$r->isAdmin($other),'Non-admin housekeeping staff cannot download protected room evidence');
+}
+ha(\Tivoli\Service\FinanceAttachment::download($a,$owner,'housekeeping',$out['event_id'])['bytes']===$proof['bytes'],'Authorized administrator downloads unchanged room evidence');
 ha(hash('sha256',json_encode([$r->run('SELECT * FROM payments ORDER BY id')->fetchAll(),$r->run('SELECT * FROM expenses ORDER BY id')->fetchAll(),$r->run('SELECT * FROM stock_movements ORDER BY id')->fetchAll()]))===$financial,'Housekeeping creates no money or stock movements');
 echo "TOTAL $n housekeeping assertions passed.\n";

@@ -18,6 +18,18 @@ trait FinanceWeeklyReview
 
     public function weeklyReview(string $start): array
     {
+        return $this->readWeek($start);
+    }
+
+    /** Read-only report path. Financial decisions always rebuild their inputs under the posting lock. */
+    public function assuranceWeek(string $start, \Tivoli\Assurance\FinanceLedger $ledger, ?array $summary, ?array $cash): array
+    {
+        $ledger->permit($this->access);
+        return $this->readWeek($start, $ledger, $summary, $cash);
+    }
+
+    private function readWeek(string $start, ?\Tivoli\Assurance\FinanceLedger $ledger=null, ?array $summary=null, ?array $cash=null): array
+    {
         $start = $this->date($start);
         $monday = new DateTimeImmutable($start, new DateTimeZone('UTC'));
         if ($monday->format('N') !== '1' || $start > $this->priorWeekStart()) {
@@ -50,13 +62,13 @@ trait FinanceWeeklyReview
             ];
         }
 
-        $snapshot = $this->summary($start,$end);
+        $snapshot = $summary ?? $this->summary($start,$end,$ledger);
         $configured=getenv('TIVOLI_FINANCE_OWNER_USER_ID');if($configured===false)$configured=\access_config()['finance_owner_user_id']??0;$costOwner=(int)$configured;
         $cs=new InventoryCostingService($this->access,$this->now());if($cs->owner($costOwner)){$costing=$cs->period($costOwner,$start,$end,$snapshot['profit']);if($costing['started'])$snapshot['stock_costing']=$costing;}
         unset($snapshot['active_stays']);
         ksort($snapshot['receipts']);
         // This is a period-specific review. Daily reconciliation covers older outstanding money.
-        $momoDifferences = $this->openMoMoDiscrepancies($end,$start);
+        $momoDifferences = $this->openMoMoDiscrepancies($end,$start,$ledger);
         $pending = $this->repo->run("SELECT id,expense_date,amount FROM expense_submissions
             WHERE status='pending' AND expense_date BETWEEN ? AND ? ORDER BY id", [$start,$end])->fetchAll();
         $pending = array_map(fn($row) => ['id'=>(int)$row['id'],'date'=>$row['expense_date'],'amount_minor'=>R::minor($row['amount'])],$pending);
@@ -68,7 +80,7 @@ trait FinanceWeeklyReview
 
         $pendingRequests += PurchaseService::pendingCosts($this->repo,$start,$end);
         $pendingRequests += PayrollService::pendingCosts($this->repo,$start,$end);
-        $tracked = $this->cash();
+        $tracked = $cash ?? $this->cash($ledger);
         $cashConfirmed = 0;
         $cashOutstanding = 0;
         $cashSources = [];

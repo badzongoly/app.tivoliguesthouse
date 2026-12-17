@@ -41,6 +41,7 @@ final class RuleFixturePdo extends PDO
     public bool $reset=false;
     public bool $missingGrant=false;
     public int $reads=0;
+    public array $activeStays=[];
     public function __construct() {}
     public function inTransaction(): bool { return $this->transaction; }
     public function prepare(string $query,array $options=[]): PDOStatement|false
@@ -86,7 +87,10 @@ final class RuleFixturePdo extends PDO
             }
             return [['id'=>15,'booking_id'=>67,'amount_minor'=>3000,'status'=>'checked_out','created_at'=>'2026-12-11 13:15:00']];
         }
-        if (str_contains($sql,"WHERE b.operational_status='active'")) return [];
+        if (str_contains($sql,"WHERE b.operational_status='active'")) return $this->activeStays;
+        if (str_starts_with($sql,'SELECT * FROM stay_details WHERE booking_id=')) {
+            throw new LogicException('Original bill lookup for '.(int)$values[0]);
+        }
         if (str_contains($sql,'FROM payments p LEFT JOIN stay_receipts')) {
             return [
                 ['id'=>15,'booking_id'=>81,'method'=>'momo','amount'=>'25.00','reference_no'=>'PRIVATE','created_at'=>'2026-12-10 15:00:00'],
@@ -134,7 +138,7 @@ try {
         'amount_minor'=>2000,'due'=>'2026-12-18'];
     $cash=['rows'=>[['id'=>100,'created_at'=>'2026-12-13 13:15:00','minor'=>20000,'actor_id'=>4,'due'=>'2026-12-14',
         'available'=>[4=>0,5=>18000],'transfer_reserved'=>[4=>2000],'custody'=>[4=>2000,5=>18000]]]];
-    $run=fn(int $actor)=>$service->collect($actor,'2026-12-13','2026-12-13',$rows,$cash,['2026-12-13'=>['state'=>'closed']]);
+    $run=fn(int $actor,?array $bills=null)=>$service->collect($actor,'2026-12-13','2026-12-13',$rows,$cash,['2026-12-13'=>['state'=>'closed']],$bills);
     $findings=$run(1);
     $counts=array_count_values(array_column($findings,'rule'));
     expectSnapshot($counts['unpaid_departure']===51,'unpaged output');
@@ -148,6 +152,25 @@ try {
     expectSnapshot(count($findings)===58 && count(array_unique(array_column($findings,'key')))===58,'all identities are unique');
     expectSnapshot(!str_contains(json_encode($findings,JSON_THROW_ON_ERROR),'PRIVATE'),'no imported titles, paths, references, or names');
     expectSnapshot($run(1)===$findings,'repeatable snapshot');
+    $fixture->activeStays=[
+        ['id'=>'90','stay_type'=>'short','due_at'=>'2026-12-14 07:59:59','checkin_at'=>'2026-12-14 05:12:00'],
+        ['id'=>'91','stay_type'=>'overnight','checkin_at'=>'2026-12-12 17:05:00'],
+        ['id'=>'92','stay_type'=>'overnight','checkin_at'=>'2026-12-13 09:00:00','rate_per_night'=>null]
+    ];
+    $bills=[91=>['balance'=>4511,'legacy_unknown'=>false],90=>['balance'=>-100,'legacy_unknown'=>false],
+        92=>['balance'=>1234,'legacy_unknown'=>true]];
+    $cached=$run(1,$bills);
+    $active=array_values(array_filter($cached,static fn($f)=>$f['rule']==='active_balance'));
+    expectSnapshot(count($cached)===count($findings)+3 && array_column($active,'amount_minor')===[0,4511]
+        && array_column($active,'source')===['Stay #90','Stay #91'],'same-snapshot bills preserve exact amounts and ordering without reloading');
+    $unknown=array_values(array_filter($cached,static fn($f)=>$f['rule']==='evidence_gap'));
+    expectSnapshot(count($unknown)===1 && $unknown[0]['source']==='Stay #92' && $unknown[0]['amount_minor']===null,
+        'validated unknown-rate balance remains an evidence gap, never a measured debt');
+    unset($bills[92]);
+    $fallback=false;
+    try { $run(1,$bills); }
+    catch (LogicException $e) { $fallback=$e->getMessage()==='Original bill lookup for 92'; }
+    expectSnapshot($fallback,'unavailable metric bill falls back to original lookup for that stay');
     $reads=$fixture->reads;
     foreach (['wrong_owner','missing_grant','inactive','must_change_password','outside_snapshot'] as $case) {
         $fixture->transaction=$case!=='outside_snapshot';
@@ -155,7 +178,7 @@ try {
         $fixture->reset=$case==='must_change_password';
         $fixture->missingGrant=$case==='missing_grant';
         $denied=false;
-        try { $run($case==='wrong_owner'?2:1); }
+        try { $run($case==='wrong_owner'?2:1,$bills); }
         catch (PermissionDenied) { $denied=$case!=='outside_snapshot'; }
         catch (RuntimeException $e) { $denied=$case==='outside_snapshot' && str_contains($e->getMessage(),'active assurance snapshot'); }
         expectSnapshot($denied && $reads===$fixture->reads,$case.' blocks all business reads');

@@ -33,12 +33,6 @@ function stay_label(string $label): string {
     $label=mb_convert_case($label,MB_CASE_TITLE,'UTF-8');
     return preg_replace_callback('/\b(Id|Ghs|Utc|Pdf|Jpeg|Png|Csv|Hr|Mb|Momo)\b/u',static fn($m)=>['Id'=>'ID','Ghs'=>'GHS','Utc'=>'UTC','Pdf'=>'PDF','Jpeg'=>'JPEG','Png'=>'PNG','Csv'=>'CSV','Hr'=>'HR','Mb'=>'MB','Momo'=>'MoMo'][$m[0]],$label);
 }
-function stay_room_action(array $room): ?array {
-    if(!empty($room['booking_id'])||!empty($room['blocked'])||$room['status']==='maintenance')return null;
-    if($room['status']==='dirty'&&$room['ready_state']!=='awaiting_inspection')return ['Cleaning Complete','clean'];
-    if(in_array($room['ready_state'],['unverified','awaiting_inspection'],true)&&in_array($room['status'],['vacant','dirty'],true))return ['Inspect & Release Room','inspect'];
-    return null;
-}
 function stay_event_label(string $action): string {
     return match($action){
         'housekeeping.completed'=>'Cleaning Completed','housekeeping.inspect'=>'Housekeeping Inspection Recorded','housekeeping.start'=>'Housekeeping Started','housekeeping.progress'=>'Cleaning Progress Saved','housekeeping.request_exception'=>'Self-Inspection Requested','housekeeping.decide_exception'=>'Self-Inspection Decision','housekeeping.followup'=>'Self-Inspection Follow-Up','housekeeping.restart'=>'Housekeeping Restarted','housekeeping.failed'=>'Housekeeping Action Rejected',

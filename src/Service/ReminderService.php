@@ -12,7 +12,7 @@ final class ReminderService
     private readonly NotificationJournal $journal;
     public function __construct(private readonly AccessService $access,private readonly ?string $clock,private readonly array $config,?array $onlyKeys=null){$this->sources=new ReminderSources($access,$this->now(),$config,$onlyKeys);$this->journal=new NotificationJournal($access,(string)$config['audit_key'],$this->now());}
     private function now():string{return $this->clock??gmdate('Y-m-d H:i:s');}
-    public function owner(int $actor):bool{return $actor>0&&$actor===$this->sources->owner();}
+    public function owner(int $actor):bool{return $this->sources->isOwner($actor);}
     public function permit(int $actor):void{if(!$this->sources->active($actor))throw new PermissionDenied('This account is unavailable.');if(!(new FinanceService($this->access))->installed())throw new RuntimeException('The existing operational setup is required for reminders.');}
     private function requireOwner(int $actor):void{$this->permit($actor);if(!$this->owner($actor))throw new PermissionDenied('Only the designated owner manages shared reminders.');}
     public function prefs(int $actor):array{
@@ -47,13 +47,56 @@ final class ReminderService
         });
     }
     public function contactToken(int $actor,int $user,string $channel):string{$this->requireOwner($actor);$p=$this->prefs($user);return $this->contactFingerprint($user,$channel,$channel==='email'?$p['email_address']:$p['phone']);}
+    /** Authenticate all envelopes in source order before opening any individual sources. */
+    private function noticesFor(int $actor): array
+    {
+        $query = $this->access->repo->run(
+            'SELECT id,actor_id,kind,target_type,payload,created_at FROM finance_events WHERE target_type=? ORDER BY id',
+            ['n_notice']
+        );
+        $notices = [];
+        while ($record = $query->fetch()) {
+            $event = $this->journal->decode($record);
+            $data = $event['data'];
+            if ((int)$data['recipient'] !== $actor || !$this->sources->accepts($data['source'])) continue;
+            $notices[] = ['id'=>$event['id'], 'created_at'=>$event['created_at'], 'data'=>$data];
+        }
+        return array_reverse($notices);
+    }
+
+    /** Same newest ID as NotificationJournal::latest, for the visible notices only. */
+    private function inboxStates(array &$rows): void
+    {
+        foreach (array_chunk(array_keys($rows), 250) as $keys) {
+            $ids = array_map(static fn($key) => (string)$rows[$key]['id'], $keys);
+            $marks = implode(',', array_fill(0, count($ids), '?'));
+            $events = $this->access->repo->run("SELECT f.id,f.actor_id,f.kind,f.target_type,f.target_id,f.payload,f.created_at
+                FROM finance_events f JOIN (
+                    SELECT MAX(id) id FROM finance_events
+                    WHERE target_type IN ('n_ping','n_read') AND target_id IN ($marks)
+                    GROUP BY target_type,target_id
+                ) latest ON latest.id=f.id", $ids);
+            $states = [];
+            while ($event = $events->fetch()) {
+                $states[$event['target_type']][rtrim($event['target_id'],' ')] = $this->journal->decode($event);
+            }
+            foreach ($keys as $key) {
+                $id = $rows[$key]['id'];
+                $ping = $states['n_ping'][$id] ?? null;
+                $read = $states['n_read'][$id] ?? null;
+                $rows[$key]['unread'] = (int)($read['data']['cursor'] ?? 0) < (int)($ping['id'] ?? $id);
+                $rows[$key]['last_reminded_at'] = $ping['created_at'] ?? $rows[$key]['created_at'];
+            }
+        }
+    }
     public function inbox(int $actor,bool $history=false):array{
         $this->permit($actor);$this->sources->reset();$rows=[];$unavailable=false;$seen=[];
-        foreach(array_reverse($this->journal->events('n_notice')) as $e){$d=$e['data'];if((int)$d['recipient']!==$actor||!$this->sources->accepts($d['source']))continue;try{$row=$this->sources->inspect($actor,$d['source']);}catch(PermissionDenied){continue;}catch(Throwable){$row=['key'=>$d['source'],'title'=>'Original Source Unavailable','state'=>'Source Unavailable','resolved'=>false,'unavailable'=>true,'path'=>'','due'=>'','actionable'=>true];$unavailable=true;}
+        foreach($this->noticesFor($actor) as $e){$d=$e['data'];try{$row=$this->sources->inspect($actor,$d['source']);}catch(PermissionDenied){continue;}catch(Throwable){$row=['key'=>$d['source'],'title'=>'Original Source Unavailable','state'=>'Source Unavailable','resolved'=>false,'unavailable'=>true,'path'=>'','due'=>'','actionable'=>true];$unavailable=true;}
             if($row['unavailable'])$unavailable=true;
             $current=!$row['resolved']&&($row['actionable']??true)&&$this->sources->shouldReceive($row,$actor);if($this->owner($actor)&&!$row['unavailable']&&$d['episode']!==$this->sources->episode($row))$current=false;if($history===$current)continue;if(isset($seen[$d['source']])&&!$history)continue;$seen[$d['source']]=true;
-            $ping=$this->journal->latest('n_ping',(string)$e['id']);$read=$this->journal->latest('n_read',(string)$e['id']);$rows[]=['id'=>$e['id'],'row'=>$row,'unread'=>(int)($read['data']['cursor']??0)<(int)($ping['id']??$e['id']),'created_at'=>$e['created_at'],'last_reminded_at'=>$ping['created_at']??$e['created_at']];
+            $rows[]=['id'=>$e['id'],'row'=>$row,'unread'=>false,'created_at'=>$e['created_at']];
         }
+        $this->inboxStates($rows);
         $heartbeat=$this->journal->latest('n_heartbeat','worker');$manual=$this->journal->latest('n_heartbeat','owner_check');$latest=($manual['id']??0)>($heartbeat['id']??0)?$manual:$heartbeat;$coverage=$latest['data']['coverage']??[];$remaining=$this->owner($actor)&&($latest['data']['remaining']??false);$limited=$this->owner($actor)&&in_array('restricted',$coverage,true);if($this->owner($actor)&&in_array('unavailable',$coverage,true))$unavailable=true;
         return ['rows'=>$rows,'unavailable'=>$unavailable,'remaining'=>$remaining,'limited'=>$limited,'heartbeat'=>$heartbeat];
     }

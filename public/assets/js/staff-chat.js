@@ -1,49 +1,10 @@
 (() => {
     'use strict';
     const chat = document.querySelector('[data-staff-chat]');
+    if (!chat) return;
     const badge = document.querySelector('[data-chat-unread]');
     function updateBadge(unread) {
-        if (!badge || !Number.isInteger(unread)) return;
-        const countLabel = unread > 99 ? '99+' : String(unread);
-        badge.hidden = !unread;
-        badge.textContent = countLabel;
-        badge.closest('a').setAttribute('aria-label', unread ? 'Staff Chat, ' + countLabel + ' unread' : 'Staff Chat');
-        const menu = document.getElementById('app-menu');
-        menu?.classList.toggle('has-unread-chat', unread > 0);
-        if (unread) menu?.setAttribute('aria-description', 'Unread staff messages');
-        else menu?.removeAttribute('aria-description');
-    }
-    if (badge) updateBadge(badge.textContent === '99+' ? 100 : Number(badge.textContent));
-    if (!chat) {
-        if (!badge) return;
-        // The rest of the POS only receives a count. Never preload a conversation.
-        const url = new URL(badge.closest('a').href);
-        url.search = new URLSearchParams({feed: 'unread', actor: badge.dataset.chatUser});
-        let checking = false, closed = false;
-        async function checkCount() {
-            if (document.hidden || checking || closed) return;
-            checking = true;
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 10000);
-            try {
-                const response = await fetch(url, {cache: 'no-store', mode: 'same-origin',
-                    redirect: 'manual', signal: controller.signal});
-                if (response.type === 'opaqueredirect' || [401,403].includes(response.status)) {
-                    closed = true;
-                    updateBadge(0);
-                } else if (response.ok) {
-                    updateBadge((await response.json()).unread);
-                }
-            } catch {
-                // Leave the last count in place during a temporary outage.
-            } finally {
-                clearTimeout(timeout);
-                checking = false;
-            }
-        }
-        setInterval(checkCount, 30000);
-        document.addEventListener('visibilitychange', checkCount);
-        return;
+        badge?.dispatchEvent(new CustomEvent('chat:unread', {detail: unread}));
     }
 
     const feed = chat.querySelector('#chat-feed');

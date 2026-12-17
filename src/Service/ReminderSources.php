@@ -12,7 +12,10 @@ final class ReminderSources
     public function __construct(private readonly AccessService $access,private readonly string $now,private readonly array $config,private readonly ?array $onlyKeys=null){if($onlyKeys!==null&&getenv('TIVOLI_TEST_MODE')!=='1')throw new RuntimeException('Synthetic source filters are test-only.');}
     public function reset():void{$this->snapshot=null;$this->cashSnapshot=null;}
     public function accepts(string $key):bool{return $this->onlyKeys===null||in_array($key,$this->onlyKeys,true);}
-    public function owner():int{$id=(int)(getenv('TIVOLI_FINANCE_OWNER_USER_ID')?:($this->config['finance_owner_user_id']??0));return $id&&(new FinanceService($this->access,$this->now))->canPostLate($id)?$id:0;}
+    private function configuredOwner():int{return (int)(getenv('TIVOLI_FINANCE_OWNER_USER_ID')?:($this->config['finance_owner_user_id']??0));}
+    public function owner():int{$id=$this->configuredOwner();return $id&&(new FinanceService($this->access,$this->now))->canPostLate($id)?$id:0;}
+    // A different account cannot be the owner. Never cache or bypass the configured owner's live checks.
+    public function isOwner(int $actor):bool{return $actor>0&&$actor===$this->configuredOwner()&&$actor===$this->owner();}
     public function active(int $actor):bool{
         $u=$this->access->repo->user($actor);if(!$u||!$u['active']||$u['must_change_password'])return false;
         if($this->access->repo->run("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='hr_staff'")->fetchColumn())if($this->access->repo->run("SELECT id FROM hr_staff WHERE user_id=? AND (status IN ('suspended','exited') OR (status='exit_scheduled' AND exit_at<=?))",[$actor,substr($this->now,0,10)])->fetchColumn())return false;return true;
@@ -46,7 +49,7 @@ final class ReminderSources
     }
     public function inspect(int $actor,string $key,bool $locked=false):array{
         if(!$this->active($actor))throw new PermissionDenied('This account is unavailable.');
-        if($actor===$this->owner()){
+        if($this->isOwner($actor)){
             $data=$this->all($actor,$locked);if(isset($data['rows'][$key]))return $data['rows'][$key];
             // Restricted sources must never leak their old title/count after permission removal.
             $type=explode(':',$key,2)[0];$codes=$this->access->repo->privileges($actor);$feed=match($type){'provider'=>'providers','cash'=>'cash_sources','legacy_room','legacy_area'=>'legacy_audits',default=>$type};if(($data['coverage'][$feed]??'')==='restricted')throw new PermissionDenied('Current source authority is required.');
@@ -77,14 +80,17 @@ final class ReminderSources
         return ['key'=>$key,'title'=>$title,'state'=>ucwords(str_replace('_',' ',$status)),'resolved'=>$resolved,'decision'=>false,'responsible_id'=>$responsible,'due'=>$due,'critical'=>false,'unavailable'=>false,'path'=>$path,'category'=>'Assigned Work','history'=>[],'actionable'=>$actionable];
     }
     public function shouldReceive(array $row,int $actor):bool{
-        if($row['resolved'])return false;if(str_starts_with($row['key'],'cash:')&&$actor===$this->owner()){$holders=$this->cashRecipients($actor,$row['key']);if($holders)return in_array($actor,$holders,true)||$row['due']!==''&&$row['due']<substr($this->now,0,10);}$assigned=(int)($row['responsible_id']??0);
+        if($row['resolved'])return false;if(str_starts_with($row['key'],'cash:')&&$this->isOwner($actor)){$holders=$this->cashRecipients($actor,$row['key']);if($holders)return in_array($actor,$holders,true)||$row['due']!==''&&$row['due']<substr($this->now,0,10);}$assigned=(int)($row['responsible_id']??0);
         if($assigned===$actor)return true;
-        if($actor!==$this->owner())return false;
+        if(!$this->isOwner($actor))return false;
         if(($row['decision']??false)||($row['critical']??false)||$assigned===0||($row['due']??'')!==''&&$row['due']<substr($this->now,0,10))return true;
         if(!$this->active($assigned))return true;
         try{$staff=$this->inspect($assigned,$row['key'],$this->access->repo->db->inTransaction());return !$staff['resolved']&&!($staff['actionable']??false);}catch(\Throwable){return true;}
     }
     private function cash(int $actor,string $id):array{
-        if($actor!==$this->owner())$this->access->requirePrivilege($actor,'bookings.manage');foreach($this->cashData()['rows'] as $r)if(str_replace(':','-',(string)$r['id'])===$id){$held=(int)($r['available'][$actor]??0);return ['key'=>'cash:'.$id,'title'=>'Cash Deposit Follow-Up','state'=>$held>0?'Cash Awaiting Full Deposit':'Cash No Longer Held By You','resolved'=>$r['outstanding']===0,'decision'=>false,'responsible_id'=>$actor,'due'=>$r['due'],'critical'=>false,'unavailable'=>false,'path'=>'finance.php?page=deposits#finance-action','category'=>'Money','history'=>[],'actionable'=>$held>0];}throw new RuntimeException('Original cash source unavailable.');
+        if(!$this->isOwner($actor))$this->access->requirePrivilege($actor,'bookings.manage');
+        $r=$this->cashRow($id) ?? throw new RuntimeException('Original cash source unavailable.');
+        $held=(int)($r['available'][$actor]??0);
+        return ['key'=>'cash:'.$id,'title'=>'Cash Deposit Follow-Up','state'=>$held>0?'Cash Awaiting Full Deposit':'Cash No Longer Held By You','resolved'=>$r['outstanding']===0,'decision'=>false,'responsible_id'=>$actor,'due'=>$r['due'],'critical'=>false,'unavailable'=>false,'path'=>'finance.php?page=deposits#finance-action','category'=>'Money','history'=>[],'actionable'=>$held>0];
     }
 }

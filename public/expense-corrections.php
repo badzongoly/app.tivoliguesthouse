@@ -38,7 +38,6 @@ function ec_text(string $label,string $name='reason',bool $required=true,string 
 function ec_check(string $name,string $label):void{echo '<label class="cc-check"><input type="checkbox" name="'.access_h($name).'" value="1" required> <span>'.access_h($label).'</span></label>';}
 function ec_link(string $label,array $q):void{echo '<a class="cc-button" href="'.access_h(ec_url($q)).'#correction-action">'.access_h($label).'</a>';}
 function ec_status(string $s):string{return match($s){'pending'=>'Awaiting Owner','returned'=>'Returned For Revision',default=>ucfirst($s)};}
-function ec_type(string $s):string{return match($s){'amount'=>'Correct Recorded Amount','method'=>'Correct Method / Reference','duplicate'=>'Duplicate Recorded Receipt',default=>$s};}
 function ec_effect(array $p):void{
  echo '<div class="cc-scroll"><table><thead><tr><th>Measure</th><th>Before</th><th>After</th></tr></thead><tbody>';
  foreach(['amount'=>'Recorded Cost','paid'=>'Recorded Payout'] as $key=>$label)echo '<tr><td>'.$label.'</td><td>'.access_h(ec_money($p['before'][$key])).'</td><td>'.access_h(ec_money($p['after'][$key])).'</td></tr>';

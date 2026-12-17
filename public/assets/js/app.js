@@ -102,14 +102,37 @@
 (() => {
   const main = document.getElementById('workspace-main');
   if (!main || !window.ResizeObserver) return;
+  // Read styles before inserting wrappers so each table doesn't force a fresh layout.
+  const tables = [];
   for (const table of main.querySelectorAll('table')) {
     if (table.closest('dialog,table table') || table.matches('.extras-catalogue-table')) continue;
+    const parent = table.parentElement;
+    const reuse = ['auto','scroll'].includes(getComputedStyle(parent).overflowX);
+    tables.push({table, reuse});
+  }
+  if (!tables.length) return;
+  const views = new WeakMap();
+  const observer = new ResizeObserver(entries => {
+    const changed = new Set(entries.map(entry => views.get(entry.target)));
+    // Both the container and the table can resize in the same frame.
+    for (const view of changed) {
+      const {clientWidth, scrollWidth} = view.box;
+      view.wide = clientWidth > 0 && scrollWidth > clientWidth + 2;
+    }
+    for (const view of changed) view.update(view.wide);
+  });
+  for (const {table, reuse} of tables) {
     let box = table.parentElement;
-    if (!['auto','scroll'].includes(getComputedStyle(box).overflowX)) {
+    if (!reuse) {
       box = document.createElement('div');
       box.className = 'app-table-viewport';
       table.before(box);
       box.append(table);
+    }
+    if (views.has(box)) {
+      views.set(table, views.get(box));
+      observer.observe(table);
+      continue;
     }
     const hint = document.createElement('div');
     hint.className = 'app-table-hint';
@@ -121,8 +144,7 @@
     box.before(hint);
     const addTabStop = !box.hasAttribute('tabindex');
     const addLabel = !box.hasAttribute('aria-label') && !box.hasAttribute('aria-labelledby') && !box.hasAttribute('role');
-    const update = () => {
-      const wide = box.clientWidth > 0 && box.scrollWidth > box.clientWidth + 2;
+    const update = wide => {
       hint.hidden = !wide;
       if (addTabStop) {
         if (wide) box.tabIndex = 0;
@@ -138,7 +160,9 @@
         box.removeAttribute('aria-label');
       }
     };
-    const observer = new ResizeObserver(update);
+    const view = {box, update};
+    views.set(box, view);
+    views.set(table, view);
     observer.observe(box);
     observer.observe(table);
   }
@@ -153,3 +177,55 @@ for (const toggle of document.querySelectorAll('[data-adjustment-toggle]')) {
     toggle.textContent = expand ? 'Hide Adjustment Details' : 'Show Adjustment Details';
   });
 }
+
+// The shared shell only polls unread counts. The chat page supplies its own counts.
+(() => {
+    'use strict';
+    const badge = document.querySelector('[data-chat-unread]');
+    if (!badge) return;
+    function updateBadge(unread) {
+        if (!Number.isInteger(unread)) return;
+        const countLabel = unread > 99 ? '99+' : String(unread);
+        badge.hidden = !unread;
+        badge.textContent = countLabel;
+        badge.closest('a').setAttribute('aria-label', unread ? 'Staff Chat, ' + countLabel + ' unread' : 'Staff Chat');
+        const menu = document.getElementById('app-menu');
+        menu?.classList.toggle('has-unread-chat', unread > 0);
+        if (unread) menu?.setAttribute('aria-description', 'Unread staff messages');
+        else menu?.removeAttribute('aria-description');
+    }
+    updateBadge(badge.textContent === '99+' ? 100 : Number(badge.textContent));
+    if (document.querySelector('[data-staff-chat]')) {
+        badge.addEventListener('chat:unread', event => updateBadge(event.detail));
+        return;
+    }
+    // The rest of the POS only receives a count. Never preload a conversation.
+    const url = new URL(badge.closest('a').href);
+    url.search = new URLSearchParams({feed: 'unread', actor: badge.dataset.chatUser});
+    let checking = false, closed = false;
+    async function checkCount() {
+        if (document.hidden || checking || closed) return;
+        checking = true;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10000);
+        try {
+            const response = await fetch(url, {cache: 'no-store', mode: 'same-origin',
+                redirect: 'manual', signal: controller.signal});
+            if (response.type === 'opaqueredirect' || [401,403].includes(response.status)) {
+                closed = true;
+                clearInterval(timer);
+                document.removeEventListener('visibilitychange', checkCount);
+                updateBadge(0);
+            } else if (response.ok) {
+                updateBadge((await response.json()).unread);
+            }
+        } catch {
+            // Leave the last count in place during a temporary outage.
+        } finally {
+            clearTimeout(timeout);
+            checking = false;
+        }
+    }
+    const timer = setInterval(checkCount, 30000);
+    document.addEventListener('visibilitychange', checkCount);
+})();

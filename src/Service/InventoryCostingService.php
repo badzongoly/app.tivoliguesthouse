@@ -30,14 +30,41 @@ final class InventoryCostingService
         $row=$this->access->repo->run("SELECT * FROM finance_events WHERE target_type='inventory_cost' AND target_id=? AND kind='ic_opening' LIMIT 1",[(string)$extra])->fetch();if(!$row)return null;$row['data']=json_decode($row['payload'],true,512,JSON_THROW_ON_ERROR);return $row;
     }
     public function item(int $actor,int $extra):array{
-        $this->permit($actor);$item=$this->access->repo->run('SELECT id,name,stock_qty FROM extras WHERE id=?',[$extra])->fetch();if(!$item)throw new RuntimeException('Stock item not found.');$history=$this->rows($extra);$opening=null;$state=null;$basis=null;
+        $this->permit($actor);$item=$this->access->repo->run('SELECT id,name,stock_qty FROM extras WHERE id=?',[$extra])->fetch();if(!$item)throw new RuntimeException('Stock item not found.');
+        $history=$this->rows($extra);
+        $cursor=(int)$this->access->repo->run('SELECT COALESCE(MAX(id),0) FROM stock_movements WHERE extra_id=?',[$extra])->fetchColumn();
+        return $this->itemPosition($item,$history,$cursor);
+    }
+    private function itemPosition(array $item,array $history,int $cursor):array{
+        $opening=null;$state=null;$basis=null;
         foreach($history as $e){if($e['kind']==='ic_opening'){$opening=$e;$basis=$e['data'];}if($e['kind']==='ic_evidence')$basis=array_replace($basis,$e['data']);if($e['kind']==='ic_valued')$state=$e['data']['state'];}
-        $raw=$this->readQuantity((string)$item['stock_qty']);$cursor=(int)$this->access->repo->run('SELECT COALESCE(MAX(id),0) FROM stock_movements WHERE extra_id=?',[$extra])->fetchColumn();
+        $raw=$this->readQuantity((string)$item['stock_qty']);
         $last=$history?end($history):null;$supported=$state&&$state['error']===null&&$state['qty']+$state['written_off']===$raw&&$cursor===$state['movement_cursor'];
         return ['item'=>$item,'opening'=>$opening,'basis'=>$basis,'state'=>$state,'history'=>$history,'supported'=>(bool)$supported,'version'=>$this->hash([$last['id']??0,$item,$cursor])];
     }
     public function register(int $actor,string $search=''):array{
-        $this->permit($actor);$search=R::text($search,120);$out=[];foreach($this->access->repo->run('SELECT e.id FROM extras e LEFT JOIN stay_extra_settings s ON s.extra_id=e.id WHERE COALESCE(s.tracked,1)=1 AND LOCATE(?,e.name)>0 ORDER BY e.name,e.id LIMIT 50',[$search])->fetchAll(\PDO::FETCH_COLUMN) as $id)$out[]=$this->item($actor,(int)$id);return $out;
+        $this->permit($actor);
+        $repo=$this->access->repo;
+        $items=$repo->run('SELECT e.id,e.name,e.stock_qty,
+            (SELECT COALESCE(MAX(m.id),0) FROM stock_movements m WHERE m.extra_id=e.id) cursor_id
+            FROM extras e LEFT JOIN stay_extra_settings s ON s.extra_id=e.id
+            WHERE COALESCE(s.tracked,1)=1 AND LOCATE(?,e.name)>0 ORDER BY e.name,e.id LIMIT 50',[R::text($search,120)])->fetchAll();
+        if(!$items)return [];
+        $ids=array_map('strval',array_column($items,'id'));
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $events=$repo->run("SELECT * FROM finance_events WHERE target_type='inventory_cost' AND target_id IN ($marks) ORDER BY id",$ids);
+        $history=$out=[];
+        while($event=$events->fetch()){
+            $event['data']=json_decode($event['payload'],true,512,JSON_THROW_ON_ERROR);
+            $history[rtrim($event['target_id'],' ')][]=$event;
+        }
+        foreach($items as $item){
+            $cursor=(int)$item['cursor_id'];
+            unset($item['cursor_id']);
+            $out[]=$this->itemPosition($item,$history[$item['id']]??[],$cursor);
+        }
+        $this->permit($actor);
+        return $out;
     }
     public function execute(int $actor,string $action,array $in,string $key):array{
         try{

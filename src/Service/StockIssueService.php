@@ -27,8 +27,8 @@ final class StockIssueService
     }
     public function options(int $actor):array{
         $this->permit($actor);$r=$this->access->repo;$rows=$r->run('SELECT e.id,e.name,e.active,e.stock_qty,COALESCE(s.tracked,1) tracked FROM extras e LEFT JOIN stay_extra_settings s ON s.extra_id=e.id WHERE COALESCE(s.tracked,1)=1 ORDER BY e.name,e.id')->fetchAll();
-        $affected=array_flip($r->run("SELECT DISTINCT JSON_UNQUOTE(JSON_EXTRACT(payload,'$.extra_id')) FROM finance_events WHERE target_type='stock_issue' AND kind='si_reported'")->fetchAll(\PDO::FETCH_COLUMN));$options=[];
-        foreach($rows as $x){$raw=R::quantity((string)$x['stock_qty']);$held=isset($affected[$x['id']])?StockAvailability::hold($r,(int)$x['id'])['held']:0;$options[]=['item'=>$x,'on_hand'=>$raw,'held'=>$held,'available'=>$raw-$held];}return $options;
+        $heldByItem=StockAvailability::heldByItem($r,array_column($rows,'id'));$options=[];
+        foreach($rows as $x){$raw=R::quantity((string)$x['stock_qty']);$held=$heldByItem[$x['id']]??0;$options[]=['item'=>$x,'on_hand'=>$raw,'held'=>$held,'available'=>$raw-$held];}return $options;
     }
     private function countHash(int $id,int $extra):string{
         $r=$this->access->repo;return $this->hash([$r->run("SELECT * FROM finance_events WHERE target_type='stock_count' AND (id=? OR target_id=?) ORDER BY id",[$id,(string)$id])->fetchAll(),$r->run("SELECT * FROM stock_movements WHERE ref_type='stock_count' AND ref_id=? AND extra_id=? ORDER BY id",[$id,$extra])->fetchAll()]);
@@ -58,9 +58,22 @@ final class StockIssueService
         if (!$root || ((int)$root['actor_id'] !== $actor && !$r->isAdmin($actor))) {
             throw new PermissionDenied('Stock issue unavailable.');
         }
-        $root['data']=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);$history=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.target_type='stock_issue' AND e.target_id=? ORDER BY e.id",[(string)$id])->fetchAll();$status='pending';$approval=null;$completion=null;$qty=$root['data']['qty'];
+        $history=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id WHERE e.target_type='stock_issue' AND e.target_id=? ORDER BY e.id",[(string)$id])->fetchAll();
+        return $this->issueView($root,$history);
+    }
+    private function issueView(array $root,array $history,?array &$positions=null,?array &$dependencies=null):array{
+        $root['data']=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);
+        $status='pending';$approval=null;$completion=null;$qty=$root['data']['qty'];
         foreach($history as &$e){$e['data']=json_decode($e['payload'],true,512,JSON_THROW_ON_ERROR);switch($e['kind']){case 'si_corrected':$qty=$e['data']['qty_after'];$status=$qty?'pending':'cancelled';$approval=null;break;case 'si_returned':$status='returned';break;case 'si_clarified':$status='pending';break;case 'si_approved':$status='approved';$approval=$e;break;case 'si_completed':$status='completed';$completion=$e;break;}}unset($e);
-        $p=$this->position((int)$root['data']['extra_id']);$version=$this->hash([$root,array_column($history,'id')]);$deps=$root['data']['count_id']?$this->countHash($root['data']['count_id'],$root['data']['extra_id']):null;
+        $extra=(int)$root['data']['extra_id'];
+        $p=$positions[$extra]??$this->position($extra);
+        if($positions!==null)$positions[$extra]=$p;
+        $version=$this->hash([$root,array_column($history,'id')]);
+        $deps=null;
+        if($count=$root['data']['count_id']){
+            $deps=$dependencies[$count][$extra]??$this->countHash($count,$extra);
+            if($dependencies!==null)$dependencies[$count][$extra]=$deps;
+        }
         return ['qty'=>$qty,'root'=>$root,'history'=>$history,'status'=>$status,'approval'=>$approval,'completion'=>$completion,'position'=>$p,'version'=>$version,'review_token'=>$this->hash([$version,$p['token'],$deps])];
     }
     public function register(int $actor,int $before=0):array{
@@ -68,7 +81,8 @@ final class StockIssueService
         $r = $this->access->repo;
         $query = "SELECT id FROM finance_events WHERE target_type='stock_issue' AND kind='si_reported'";
         $params = [];
-        if (!$r->isAdmin($actor)) {
+        $admin=$r->isAdmin($actor);
+        if (!$admin) {
             $query .= ' AND actor_id=?';
             $params[] = $actor;
         }
@@ -79,7 +93,32 @@ final class StockIssueService
         $ids = $r->run($query.' ORDER BY id DESC LIMIT 51', $params)->fetchAll(\PDO::FETCH_COLUMN);
         $more = count($ids) > 50;
         if ($more) array_pop($ids);
-        return ['rows'=>array_map(fn($id)=>$this->detail($actor,(int)$id),$ids),'next'=>$more?(int)end($ids):0];
+        $rows=[];
+        if($ids){
+            $marks=implode(',',array_fill(0,count($ids),'?'));
+            $roots=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id
+                WHERE e.id IN ($marks) AND e.kind='si_reported' AND e.target_type='stock_issue'",$ids)->fetchAll();
+            $roots=array_column($roots,null,'id');
+            foreach($ids as $id){
+                if(!isset($roots[$id])||(!$admin&&(int)$roots[$id]['actor_id']!==$actor)){
+                    throw new PermissionDenied('Stock issue unavailable.');
+                }
+            }
+            $history=[];
+            $events=$r->run("SELECT e.*,u.name actor_name FROM finance_events e JOIN users u ON u.id=e.actor_id
+                WHERE e.target_type='stock_issue' AND e.target_id IN ($marks) ORDER BY e.id",array_map('strval',$ids));
+            while($e=$events->fetch())$history[$e['target_id']][]=$e;
+
+            // Reuse only within this transaction and page. The writer always recomputes its evidence.
+            $positions=$dependencies=$r->db->inTransaction()?[]:null;
+            foreach($ids as $id){
+                $rows[]=$this->issueView($roots[$id],$history[$id]??[],$positions,$dependencies);
+                unset($history[$id],$roots[$id]);
+            }
+            $this->permit($actor);
+            if($admin&&!$r->isAdmin($actor))throw new PermissionDenied('Stock issue unavailable.');
+        }
+        return ['rows'=>$rows,'next'=>$more?(int)end($ids):0];
     }
     public function execute(int $actor,string $action,array $in,string $key):array{
         try{

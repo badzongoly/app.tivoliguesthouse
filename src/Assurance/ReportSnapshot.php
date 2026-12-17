@@ -59,35 +59,41 @@ final class ReportSnapshot
             $now = gmdate('Y-m-d H:i:s');
             $service->permit($actor);
             $finance = new FinanceService($this->access, $now);
-            $raw = $this->source('finance', fn() => $finance->summary($start, $end));
+            $ledger = new FinanceLedger($this->access, $actor);
+            $raw = $this->source('finance', fn() => $finance->summary($start, $end, $ledger));
             $summary = $raw === null ? null : self::totals($raw);
-            $cash = $this->source('cash', fn() => $finance->cash());
+            $cash = $this->source('cash', fn() => $finance->cash($ledger));
             $days = $this->source('daily_reviews', fn() => $this->days($start, $end));
             $weekly = null;
             if ($window['kind'] === 'weekly') {
-                $weekly = $this->source('weekly_review', fn() => self::week($finance->weeklyReview($start)));
+                $weekly = $this->source('weekly_review', fn() => self::week($finance->assuranceWeek($start,$ledger,$raw,$cash)));
                 if ($weekly && $weekly['locked'] && !$weekly['stored']) $this->coverage['weekly_snapshot'] = 'unknown';
             }
+            unset($ledger);
             $later = $this->source('later_entries', fn() => $this->later($start, $end));
-            $metrics = null;
+            $metrics = $activeBills = null;
             if ($raw !== null && $cash !== null) {
-                $metrics = $this->source('metrics', fn() => (new Metrics($this->access, $now))->read($actor,$start,$end,$raw,$cash));
+                $metrics = $this->source('metrics', function () use ($now,$actor,$start,$end,$raw,$cash,&$activeBills) {
+                    return (new Metrics($this->access, $now))->read($actor,$start,$end,$raw,$cash,$activeBills);
+                });
                 foreach ($metrics['coverage'] ?? [] as $name=>$status) $this->coverage['metric_'.$name] = $status;
             } else {
                 $this->coverage['metrics'] = 'unavailable';
             }
-            $register = $this->source('register', fn() => (new OwnerExceptionService($this->access, $now))->reminderSources($actor, true));
+            unset($raw);
+            $register = $this->source('register', fn() => OwnerExceptionService::assuranceSources($this->access, $actor, $now, $cash));
             foreach ($register['coverage'] ?? [] as $name=>$status) $this->coverage['register_'.$name] = $status;
             $findings = null;
             if ($register !== null && $days !== null && $cash !== null) {
                 $findings = $this->source('investigations', fn() => (new Investigations($this->access, $now))
-                    ->collect($actor, $start, $end, $register['rows'], $cash, $days));
+                    ->collect($actor, $start, $end, $register['rows'], $cash, $days, $activeBills));
                 foreach ($findings ?? [] as $finding) {
                     if ($finding['rule'] === 'evidence_gap') $this->coverage['case_evidence'] = 'unknown';
                 }
             } else {
                 $this->coverage['investigations'] = 'unavailable';
             }
+            unset($register, $cash, $activeBills);
             $merchant = $this->source('merchant_reader', fn() => (new MerchantService($this->access))->report($actor, $start, $end))
                 ?? ['status'=>'unavailable','reason'=>'The independent evidence could not be checked.','totals'=>null];
             if (!$db->inTransaction()) throw new RuntimeException('Snapshot ended early.');

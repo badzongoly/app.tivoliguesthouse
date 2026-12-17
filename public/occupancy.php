@@ -54,7 +54,17 @@ if($section==='rooms'){if(in_array($form,['fault','repair'],true))$tab='faults';
 $roomId=max(0,(int)($_GET['room_id'] ?? 0));$editId=max(0,(int)($_GET['id'] ?? 0));
 $auditAreas=['revision'=>'','entries'=>[]];$cleaningChecklist=['revision'=>'','sections'=>[]];$inspectionChecklist=$cleaningChecklist;$formValues=[];$extraCategories=[];$operationKey=bin2hex(random_bytes(16));
 $catalogueView=$section==='extras'&&$tab!=='stock'&&!$bookingId&&in_array($form,['','extra_save'],true);
-$loadStayView=static function()use($catalogueView,$service,$actor,&$bookingId):array{
+$loadStayView=static function()use($catalogueView,$service,$actor,&$bookingId,$section,$form,$tab):array{
+    if(!$bookingId && ($_SERVER['REQUEST_METHOD']??'GET')==='GET'){
+        if($section==='board' && in_array($form,['','checkin'],true))return ['rooms'=>$service->roomBoard($actor)];
+        if($section==='extras' && $tab==='stock' && $form==='')return ['movements'=>$service->stockMovements($actor)];
+        // These registers perform their own authorized reads below.
+        if($form==='' && in_array($section,['folios','departures'],true))return [];
+    }
+    if($bookingId && ($_SERVER['REQUEST_METHOD']??'GET')==='GET' && in_array($section,['board','folios','activity','departures'],true)
+        && in_array($form,['','extra','checkout','payment','clear_balance','refund','incidental','review_incidental'],true)){
+        return $service->guestAccount($actor,$bookingId,$form==='extra');
+    }
     return $catalogueView&&!$bookingId ? ['extras'=>$service->extrasCatalogue($actor)] : $service->snapshot($actor,$bookingId);
 };
 $layoutTitle=match($section){'extras'=>'Extras & Stock','rooms'=>'Property & Audits','folios'=>'Guest Stay Account','activity'=>'Activity','areas'=>'Property & Audits','departures'=>'Departure Incidents',default=>'Check-In & Occupancy'};
@@ -63,10 +73,8 @@ try {
     $canEditExtras=$isAdmin&&in_array('extras.manage',access_service()->repo->privileges($actor),true);
     if($form==='extra_save'&&$canEditExtras)$extraCategories=\Tivoli\Service\ExtraCategories::current($service->repo)['entries'];
     if($section==='areas')$auditAreas=\Tivoli\Service\AuditAreas::current($service->repo);
-    if(!$catalogueView){
-        $cleaningChecklist=\Tivoli\Service\CleaningChecklist::current($service->repo);
-        $inspectionChecklist=\Tivoli\Service\CleaningChecklist::current($service->repo,'inspection');
-    }
+    if($form==='clean')$cleaningChecklist=\Tivoli\Service\CleaningChecklist::current($service->repo);
+    if($form==='inspect')$inspectionChecklist=\Tivoli\Service\CleaningChecklist::current($service->repo,'inspection');
     if(($_GET['export'] ?? '')==='csv'){require dirname(__DIR__).'/bootstrap/stay-export.php';stay_export_csv($actor);}
     // Expire abandoned confirmations; keep the action identity across uncertain outcomes.
     foreach($_SESSION['stay_confirmations'] ?? [] as $token=>$pending){if(($pending['expires'] ?? 0)<time())unset($_SESSION['stay_confirmations'][$token]);}

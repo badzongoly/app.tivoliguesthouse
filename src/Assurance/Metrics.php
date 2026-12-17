@@ -8,12 +8,10 @@ use DateTimeZone;
 use LogicException;
 use RuntimeException;
 use Tivoli\Domain\Stay\StayRules;
-use Tivoli\Repository\DepartureFacts;
 use Tivoli\Repository\DepartureRevenue;
 use Tivoli\Repository\OwnerGuestBalances;
 use Tivoli\Service\AccessService;
 use Tivoli\Service\InventoryCostingService;
-use Tivoli\Service\StayService;
 
 /** Owner-local report projection. Never send these rows, source ids or custody maps to the model. */
 final class Metrics
@@ -23,9 +21,14 @@ final class Metrics
 
     public function __construct(private readonly AccessService $access, private readonly string $now) {}
 
-    /** Caller owns the repeatable-read transaction for summary, cash, source checks and all other feeds. */
-    public function read(int $actor, string $start, string $end, array $summary, array $cash): array
+    /**
+     * Caller owns the repeatable-read transaction. Share only the bill fields needed by
+     * investigations in that same snapshot, separate from the saved report evidence.
+     * @param-out array<int,array{balance:?int,legacy_unknown:bool}> $activeBills
+     */
+    public function read(int $actor, string $start, string $end, array $summary, array $cash, ?array &$activeBills = null): array
     {
+        $activeBills = null;
         $repo = $this->access->repo;
         if (!$repo->db->inTransaction()) throw new LogicException('A report snapshot is required.');
         (new ReportService($this->access))->permit($actor);
@@ -59,8 +62,9 @@ final class Metrics
         $this->collections($summary,$payments,$events);
         $this->charges($summary);
         $this->costs($actor,$summary,$events);
-        $this->balances($events);
+        $bills = $this->balances($actor,$payments,$events);
         $this->positions($cash,$payments,$events);
+        $activeBills = $bills;
         return ['rows'=>$this->rows,'coverage'=>$this->coverage,'amounts'=>$this->amounts,'counts'=>$this->counts,
             'source_ids'=>$this->ids,'custody'=>$this->custody];
     }
@@ -233,18 +237,15 @@ final class Metrics
             .' Link opens the weekly profit view.','finance.php?page=profit&start='.$this->start);
     }
 
-    private function balances(array $events): void
+    private function balances(int $actor, array $payments, array $events): array
     {
         $repo = $this->access->repo;
-        $stay = new StayService($this->access,$this->now);
         $active = $departed = $activeCredit = $departedCredit = 0;
         $this->ids['active_debt'] = $this->ids['departed_debt'] = $this->ids['unknown_rates'] = $this->ids['provisional'] = [];
-        $bookings = $repo->run("SELECT b.id,b.status,b.checkin_at,b.checkout_at,b.rate_per_night
-            FROM bookings b WHERE b.status='active' AND NOT (".DepartureFacts::reported('b').") ORDER BY b.id")->fetchAll();
-        foreach ($bookings as $b) {
-            if ($b['rate_per_night']===null) { $this->ids['unknown_rates'][] = (int)$b['id']; continue; }
-            $bill = $stay->bill($b,$this->now);
-            if ($bill['balance']>0) $this->ids['active_debt'][] = (int)$b['id'];
+        [$bills,$this->ids['unknown_rates']] = ActiveStayBills::read($this->access,$actor,$this->now,$payments);
+        foreach ($bills as $id=>$bill) {
+            if ($bill['legacy_unknown']) continue;
+            if ($bill['balance']>0) $this->ids['active_debt'][] = $id;
             $active += max(0,$bill['balance']);
             $activeCredit += max(0,-$bill['balance']);
         }
@@ -268,6 +269,7 @@ final class Metrics
         foreach (['provisional'=>'Unresolved departure evidence','unknown_rates'=>'Missing rate evidence'] as $key=>$name) {
             if ($this->ids[$key]) $this->add($name,(string)count($this->ids[$key]),self::refs('Stay',$this->ids[$key]).'. Excluded from known amounts.','occupancy.php?booking_id='.$this->ids[$key][0].'&tab=bill');
         }
+        return $bills;
     }
 
     private function positions(array $cash, array $payments, array $events): void

@@ -1,5 +1,6 @@
 <?php
 require dirname(__DIR__,2).'/src/Service/DepartureIncidents.php';
+require dirname(__DIR__,2).'/src/Service/PendingIncidentals.php';
 require dirname(__DIR__,2).'/src/Domain/Stay/StayRules.php';
 require dirname(__DIR__,2).'/src/Service/StayService.php';
 use Tivoli\Service\StayService;

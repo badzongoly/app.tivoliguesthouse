@@ -1,5 +1,6 @@
 <?php
 namespace Tivoli\Service;
+use Tivoli\Assurance\FinanceLedger;
 use Tivoli\Domain\Stay\StayRules as R;
 use Tivoli\Security\PermissionDenied;
 use RuntimeException;
@@ -124,11 +125,12 @@ final class FinanceService
         $d=new \DateTimeImmutable($date,new \DateTimeZone('UTC'));foreach(['week:'.$d->modify('monday this week')->format('Y-m-d'),'month:'.$d->format('Y-m-01')] as $key){$e=$this->repo->run("SELECT kind FROM finance_events WHERE target_type='period' AND target_id=? AND kind IN ('period_locked','period_reopened') ORDER BY id DESC LIMIT 1",[$key])->fetchColumn();if($e==='period_locked')return true;}return false;
     }
     private function openCostDate(string $date):void{if($this->periodLocked($date))throw new RuntimeException('Reopen the reviewed period before adding a cost.');}
-    public function cash():array{
+    public function cash(FinanceLedger|FinanceJournal|null $ledger = null):array{
         $cursor=(int)$this->repo->run('SELECT payment_cursor FROM finance_schema WHERE id=1')->fetchColumn();
         $rows=$this->repo->run("SELECT p.id,p.amount,p.method,p.created_at,r.reference_no,r.actor_id,u.name actor_name,b.guest_name,room.name room_name FROM payments p LEFT JOIN stay_receipts r ON r.payment_id=p.id LEFT JOIN users u ON u.id=r.actor_id JOIN bookings b ON b.id=p.booking_id JOIN rooms room ON room.id=b.room_id WHERE p.id>? ORDER BY p.created_at,p.id",[$cursor])->fetchAll();
         $rows = \Tivoli\Repository\ReceiptAccounting::project($this->repo, $rows);
-        return $this->projectCash($rows);
+        $events = \Tivoli\Repository\ReceiptReallocation::events($ledger?->events($this->access) ?? FinanceJournal::movements($this->repo));
+        return $this->projectCash($rows, $events);
     }
 
     /** Consume the owner's existing transaction projections. Never used to authorize a payment or deposit. */
@@ -142,7 +144,7 @@ final class FinanceService
         return $this->projectCash($rows, $events, $index);
     }
 
-    private function projectCash(array $rows, ?array $journal = null, ?array $resolutionIndex = null): array
+    private function projectCash(array $rows, array $allEvents, ?array $resolutionIndex = null): array
     {
         foreach ($rows as $i=>&$row) {
             $position = $row['position'];
@@ -161,7 +163,6 @@ final class FinanceService
                 'guest_name'=>$e['data']['payer'], 'room_name'=>'Activity: '.$e['data']['activity']];
         }
         usort($rows,static fn($a,$b)=>strcmp($a['created_at'],$b['created_at'])?:strnatcmp((string)$a['id'],(string)$b['id']));
-        $allEvents = $journal ?? \Tivoli\Repository\ReceiptReallocation::events($this->events());
         $indexed = $resolutionIndex ?? \Tivoli\Domain\Finance\CashResolution::index($allEvents);
         $deposits = $confirmed = $deposit_positions = [];
         foreach ($allEvents as $e) {
@@ -174,14 +175,12 @@ final class FinanceService
             if ($position['verified'] === (int)$e['amount_minor']) $confirmed[(string)$id] = true;
         }
 
-        // Briefing only. Preserve journal order, including any independently credited or returned parts.
+        // Snapshot readers preserve journal order, including independently credited or returned parts.
         $bySource = [];
-        if ($journal !== null) {
-            foreach ($deposits as $id=>$deposit) {
-                $position = $deposit_positions[$id];
-                foreach ($deposit['data']['allocations'] + $position['credits'] + $position['returns'] as $source=>$_) {
-                    $bySource[$source][$id] = $deposit;
-                }
+        foreach ($deposits as $id=>$deposit) {
+            $position = $deposit_positions[$id];
+            foreach ($deposit['data']['allocations'] + $position['credits'] + $position['returns'] as $source=>$_) {
+                $bySource[$source][$id] = $deposit;
             }
         }
         $held = $transit = $due = $overdue = $converted = 0;
@@ -192,7 +191,7 @@ final class FinanceService
             $r['reserved'] = 0;
             $r['confirmed'] = 0;
             $r['late'] = false;
-            $related = $journal === null ? $deposits : ($bySource[$source] ?? []);
+            $related = $bySource[$source] ?? [];
             foreach ($related as $id=>$deposit) {
                 $allocated = (int)($deposit['data']['allocations'][$source] ?? 0);
                 $resolved = $deposit_positions[$id];
@@ -326,11 +325,11 @@ final class FinanceService
         throw new RuntimeException('Unknown finance action.');
     }
     /** Only explicitly reported differences require review. Ordinary recorded receipts are successful. */
-    public function openMoMoDiscrepancies(string $end,?string $start=null):array
+    public function openMoMoDiscrepancies(string $end,?string $start=null,FinanceLedger|FinanceJournal|null $ledger=null):array
     {
         $reported=$this->events('cd_reported');
         if(!$reported)return [];
-        $events=$this->events();
+        $events=$ledger?->events($this->access) ?? FinanceJournal::movements($this->repo);
         $resolution=\Tivoli\Domain\Finance\CashResolution::index($events);
         $decisions=[];
         foreach($events as $event){
@@ -364,18 +363,19 @@ final class FinanceService
         }
         return $open;
     }
-    public function summary(string $start,string $end):array{
+    public function summary(string $start,string $end,FinanceLedger|FinanceJournal|null $ledger=null):array{
         $r=$this->repo;$from=$start.' 00:00:00';$to=(new \DateTimeImmutable($end))->modify('+1 day')->format('Y-m-d').' 00:00:00';
         $receipts=[];foreach($r->run('SELECT method,COALESCE(SUM(amount),0) total FROM payments WHERE created_at>=? AND created_at<? GROUP BY method',[$from,$to])->fetchAll() as $row)$receipts[$row['method']]=R::minor((string)$row['total']);
         $roomSource=\Tivoli\Repository\DepartureRevenue::sql(true);
         $rooms=(int)$r->run('SELECT COALESCE(SUM(room_minor),0) FROM ('.$roomSource.') d WHERE posting_at>=? AND posting_at<?',[$from,$to])->fetchColumn();
         $extras=0;foreach($r->run('SELECT qty,unit_price FROM booking_extras WHERE created_at>=? AND created_at<?',[$from,$to])->fetchAll() as $e)$extras+=R::line(R::minor((string)$e['qty']),R::minor((string)$e['unit_price']));
         $incidental=(int)$r->run("SELECT COALESCE(SUM(amount_minor),0) FROM stay_incidentals WHERE status='approved' AND reviewed_at>=? AND reviewed_at<?",[$from,$to])->fetchColumn();
-        $activity=0;$advances=0;foreach($this->events() as $income){if($income['effective_date']<$start||$income['effective_date']>$end)continue;if($income['kind']==='income_recorded'){$m=$income['data']['method'];$receipts[$m]=($receipts[$m]??0)+$income['amount_minor'];if($income['data']['treatment']==='earned')$activity+=$income['amount_minor'];else $advances+=$income['amount_minor'];}elseif($income['kind']==='income_completed')$activity+=$income['amount_minor'];}
+        $periodEvents=$ledger?->events($this->access) ?? FinanceJournal::movements($r);
+        $activity=0;$advances=0;foreach($periodEvents as $income){if($income['effective_date']<$start||$income['effective_date']>$end)continue;if($income['kind']==='income_recorded'){$m=$income['data']['method'];$receipts[$m]=($receipts[$m]??0)+$income['amount_minor'];if($income['data']['treatment']==='earned')$activity+=$income['amount_minor'];else $advances+=$income['amount_minor'];}elseif($income['kind']==='income_completed')$activity+=$income['amount_minor'];}
         $chargeAdjustments=\Tivoli\Repository\ChargeAccounting::period($r,$start,$end);$extras+=$chargeAdjustments['extras'];$incidental+=$chargeAdjustments['incidental'];
         $originalReceipts=$receipts;$receiptAdjustments=\Tivoli\Repository\ReceiptAccounting::period($r,$start,$end);foreach($receiptAdjustments['channels'] as $method=>$delta)if($delta)$receipts[$method]=($receipts[$method]??0)+$delta;
         $expenseAdjustments=\Tivoli\Repository\ExpenseAccounting::period($r,$start,$end);$expenses=R::minor((string)$r->run('SELECT COALESCE(SUM(amount),0) FROM expenses WHERE expense_date BETWEEN ? AND ?',[$start,$end])->fetchColumn())+$expenseAdjustments['cost'];$payroll=0;$providers=0;$fees=0;$payments=0;$cashCosts=0;$momoCosts=0;
-        foreach($this->events() as $e){if($e['effective_date']<$start||$e['effective_date']>$end)continue;if($e['kind']==='request_approved'){if($e['data']['request_kind']==='payroll_requested')$payroll+=$e['amount_minor'];else $providers+=$e['amount_minor'];}if($e['kind']==='deposit_confirmed')$fees+=(int)$e['data']['fee'];if($e['kind']==='cost_paid'){$payments+=$e['amount_minor'];if(($e['data']['method']??'momo')==='cash')$cashCosts+=$e['amount_minor'];else $momoCosts+=$e['amount_minor'];}}
+        foreach($periodEvents as $e){if($e['effective_date']<$start||$e['effective_date']>$end)continue;if($e['kind']==='request_approved'){if($e['data']['request_kind']==='payroll_requested')$payroll+=$e['amount_minor'];else $providers+=$e['amount_minor'];}if($e['kind']==='deposit_confirmed')$fees+=(int)$e['data']['fee'];if($e['kind']==='cost_paid'){$payments+=$e['amount_minor'];if(($e['data']['method']??'momo')==='cash')$cashCosts+=$e['amount_minor'];else $momoCosts+=$e['amount_minor'];}}
         $refunds=(int)$r->run('SELECT COALESCE(SUM(amount_minor),0) FROM stay_refunds WHERE created_at>=? AND created_at<?',[$from,$to])->fetchColumn();
         $unknown=(int)$r->run("SELECT COUNT(*) FROM bookings b WHERE b.status='checked_out' AND b.checkout_at>=? AND b.checkout_at<? AND NOT EXISTS(SELECT 1 FROM stay_departures d WHERE d.booking_id=b.id) AND NOT EXISTS(SELECT 1 FROM finance_events i WHERE i.kind='departure_reported' AND i.target_type='booking' AND i.target_id=CAST(b.id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci)",[$from,$to])->fetchColumn();
         $purchaseAdjustments=\Tivoli\Repository\PurchaseAccounting::period($r,$start,$end);$expenses+=$purchaseAdjustments['expense_cost'];$providers+=$purchaseAdjustments['provider_cost'];$payments+=$purchaseAdjustments['paid'];$cashCosts+=$purchaseAdjustments['cash'];$momoCosts+=$purchaseAdjustments['momo'];

@@ -26,6 +26,16 @@ final class OwnerExceptionService
     private int $actor=0;
     private string $selectedKey='';
     private bool $briefing = false;
+    private bool $assurance = false;
+    private bool $register = false;
+    private ?array $reportCash = null;
+    private function batched(): bool { return $this->briefing || $this->assurance || $this->register; }
+    private function clearSources(): void
+    {
+        $this->rows = $this->coverage = $this->discrepancies = $this->names = $this->cash = [];
+        $this->financeEvents = $this->eventIndex = $this->sourceIndex = $this->receipts = [];
+        $this->caseEvents = $this->resolutionIndex = $this->deadlineIndex = $this->timings = [];
+    }
     public function __construct(private readonly AccessService $access,private readonly ?string $clock=null){}
     private function now():string{return $this->clock??gmdate('Y-m-d H:i:s');}
     public function owner(int $actor):bool{return (new FinanceService($this->access,$this->now()))->canPostLate($actor);}
@@ -46,6 +56,27 @@ final class OwnerExceptionService
                 'path'=>$path, 'state'=>$state, 'decision'=>$decision, 'responsible_id'=>$responsible,
                 'responsible'=>$this->name($responsible), 'due'=>$due, 'amount_minor'=>$amount,
                 'critical'=>$critical, 'unavailable'=>false, 'facts'=>array_intersect_key($facts, ['Cash Custody'=>true]),
+            ];
+        }
+        if ($this->assurance) {
+            // Investigations also consume closed submissions, original event order and historical balances.
+            // Omit display labels, private comments, staff names and workflow links.
+            $events = [];
+            foreach ($history as $event) {
+                $events[] = [
+                    'id'=>(int)($event['id'] ?? 0),
+                    'kind'=>(string)($event['kind'] ?? $event['action'] ?? 'source_recorded'),
+                    'at'=>$event['created_at'] ?? $event['occurred_at'] ?? '',
+                ];
+            }
+            usort($events, static fn($a,$b) => strcmp($b['at'],$a['at']) ?: $b['id'] <=> $a['id']);
+            return [
+                'key'=>$key, 'category'=>$category, 'state'=>$state, 'resolved'=>$resolved,
+                'decision'=>$decision && !$resolved, 'responsible_id'=>$responsible, 'due'=>$due,
+                'amount_minor'=>$amount, 'critical'=>$critical && !$resolved, 'unavailable'=>false,
+                'history'=>$events, 'facts'=>array_intersect_key($facts, [
+                    'Effective Source Amount'=>true, 'Verified Amount'=>true, 'Cash Returned'=>true,
+                ]),
             ];
         }
         $activity=[];
@@ -100,11 +131,21 @@ final class OwnerExceptionService
         $snapshot['rows'] = array_values(array_filter($snapshot['rows'], static fn($row) => !$row['resolved']));
         return $snapshot;
     }
+    /** ReportSnapshot supplies its own cash projection from the same read-only transaction. */
+    public static function assuranceSources(AccessService $access, int $actor, string $now, ?array $cash = null): array
+    {
+        if (!$access->repo->db->inTransaction()) throw new RuntimeException('An assurance snapshot is required.');
+        (new \Tivoli\Assurance\ReportService($access))->permit($actor);
+        $reader = new self($access, $now);
+        $reader->assurance = true;
+        $reader->reportCash = $cash;
+        return $reader->reminderSources($actor, true);
+    }
     /** Internal reminder generation reuses all source rows, never the display page limit. */
     public function reminderSources(int $actor,bool $locked=false):array{
-        if(!$locked){$view=$this->read($actor);return ['rows'=>array_values($this->rows),'coverage'=>$view['coverage']];}
+        if(!$locked)return $this->snapshot($actor,[],true);
         if(!$this->access->repo->db->inTransaction())throw new RuntimeException('Reminder source snapshot requires its operational lock.');
-        $this->permit($actor);$this->actor=$actor;$this->selectedKey='';$this->rows=[];$this->coverage=[];$this->discrepancies=[];$this->names=[];$this->cash=[];$this->financeEvents=[];$this->eventIndex=[];$this->sourceIndex=[];$this->receipts=[];$this->caseEvents=[];$this->resolutionIndex=[];$this->deadlineIndex=[];$this->timings=[];
+        $this->permit($actor);$this->actor=$actor;$this->selectedKey='';$this->clearSources();
         $this->permissions=$this->access->repo->privileges($actor);$this->collect();return ['rows'=>array_values($this->rows),'coverage'=>$this->coverage];
     }
     private function query(array $query):array{
@@ -114,19 +155,30 @@ final class OwnerExceptionService
         return compact('view','filter','workflow','key')+['page'=>(int)$page];
     }
     public function read(int $actor,array $query=[]):array{
+        return $this->snapshot($actor,$query,false);
+    }
+    private function snapshot(int $actor,array $query,bool $forReminders):array{
         $this->permit($actor);$filters=$this->query($query);$db=$this->access->repo->db;if($db->inTransaction())throw new RuntimeException('Open the owner register outside a business transaction.');
-        $this->actor=$actor;$this->selectedKey=$filters['key'];$this->rows=[];$this->coverage=[];$this->discrepancies=[];$this->names=[];$this->cash=[];$this->financeEvents=[];$this->eventIndex=[];$this->sourceIndex=[];$this->receipts=[];$this->caseEvents=[];$this->resolutionIndex=[];$this->deadlineIndex=[];$this->timings=[];
+        $this->actor=$actor;$this->selectedKey=$filters['key'];$this->clearSources();
         $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$db->exec('START TRANSACTION READ ONLY');
         try{
-            $this->permit($actor);$this->permissions=$this->access->repo->privileges($actor);$this->collect();$rows=array_values($this->rows);$open=0;$overdue=0;$decisions=0;$activity=[];$selected=null;
+            $this->register=true;
+            $this->permit($actor);$this->permissions=$this->access->repo->privileges($actor);$this->collect();
+            // Routing needs every original row, with no display sorting or activity page.
+            $result=$forReminders ? ['rows'=>array_values($this->rows),'coverage'=>$this->coverage] : $this->page($filters);
+            $db->commit();
+        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+        finally{$this->register=false;$this->clearSources();}
+        $this->access->audit($actor,'owner_exceptions.viewed','owner_exception',$filters['key']?:null,'succeeded',['view'=>$filters['view'],'workflow'=>$filters['workflow'],'source_unavailable'=>in_array('unavailable',$result['coverage'],true)]);return $result;
+    }
+    private function page(array $filters):array{
+            $rows=array_values($this->rows);$this->rows=[];$open=0;$overdue=0;$decisions=0;$activity=[];$selected=null;
             foreach($rows as &$row){$row['overdue']=!$row['resolved']&&$row['due']!==''&&$row['due']<substr($this->now(),0,10);if(!$row['resolved']){$open++;if($row['overdue'])$overdue++;if($row['decision'])$decisions++;}if($row['key']===$filters['key'])$selected=$row;foreach($row['history'] as $event)$activity[$row['key'].':'.$event['id'].':'.$event['kind']]=$event;}unset($row);
             if($filters['key']!==''&&!$selected)throw new RuntimeException('This original source is unavailable or is outside your current authority.');
             $rows=array_values(array_filter($rows,fn($r)=>$r['resolved']===($filters['view']==='resolved')&&($filters['workflow']==='All'||$r['category']===$filters['workflow'])&&match($filters['filter']){'overdue'=>$r['overdue'],'decision'=>$r['decision'],'staff'=>!$r['decision'],default=>true}));
             usort($rows,fn($a,$b)=>(int)$b['critical']<=>(int)$a['critical']?:(int)$b['unavailable']<=>(int)$a['unavailable']?:(int)$b['overdue']<=>(int)$a['overdue']?:(int)$b['decision']<=>(int)$a['decision']?:strcmp($b['updated_at'],$a['updated_at'])?:strcmp($a['key'],$b['key']));
             $activity=array_values($activity);usort($activity,fn($a,$b)=>strcmp($b['at'],$a['at'])?:$b['id']<=>$a['id']);$total=$filters['view']==='activity'?count($activity):count($rows);$pages=max(1,(int)ceil($total/50));$offset=($filters['page']-1)*50;$result=['rows'=>array_slice($rows,$offset,50),'activity'=>array_slice($activity,$offset,50),'total'=>$total,'pages'=>$pages,'selected'=>$selected,'open'=>$open,'overdue'=>$overdue,'decisions'=>$decisions,'filters'=>$filters,'coverage'=>$this->coverage,'as_of'=>$this->now()];
             if(getenv('TIVOLI_TEST_MODE')==='1')$result['test_timings_ms']=$this->timings;
-            $db->commit();
-        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
-        $this->access->audit($actor,'owner_exceptions.viewed','owner_exception',$filters['key']?:null,'succeeded',['view'=>$filters['view'],'workflow'=>$filters['workflow'],'source_unavailable'=>in_array('unavailable',$this->coverage,true)]);return $result;
+            return $result;
     }
 }

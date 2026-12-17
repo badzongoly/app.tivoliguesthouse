@@ -72,16 +72,38 @@ final class StayService
         return (bool)$this->repo->run('SELECT 1 FROM stay_schema WHERE version=3')->fetchColumn();
     }
 
+    /** Round the decimal sum once per booking, including fractional quantities. */
+    public static function billExtrasSql(): string
+    {
+        return 'CAST(ROUND(COALESCE(SUM(qty*unit_price),0),2) AS CHAR)';
+    }
+
+    /** Shared arithmetic before departure snapshots, approvals and charge corrections. */
+    public static function billBase(array $b,string $end,?string $stayType,string $exact,int $incidental,
+        array $payments,int $receiptAdjustments,int $refunds): array
+    {
+        $nights=R::nights($b['checkin_at'],$end);
+        $room=$b['rate_per_night']===null?0:R::minor((string)$b['rate_per_night'])*($stayType==='short'?1:$nights);
+        $extras=R::minor($exact);
+        $paid=0;
+        foreach($payments as $p) $paid+=R::minor((string)$p['amount']);
+        $paid+=$receiptAdjustments;
+        $paid-=$refunds;
+        $balance=$room+$extras+$incidental-$paid;
+        return compact('nights','room','extras','paid','balance');
+    }
+
     public function bill(array $b,?string $at=null,bool $ignoreReported=false): array
     {
         $detail=$this->repo->run('SELECT * FROM stay_details WHERE booking_id=?',[$b['id']])->fetch() ?: [];
-        $end=$b['checkout_at'] ?: ($at ?? $this->now());$nights=R::nights($b['checkin_at'],$end);
-        $room=$b['rate_per_night']===null?0:R::minor((string)$b['rate_per_night'])*(($detail['stay_type'] ?? 'overnight')==='short'?1:$nights);
-        $exact=(string)$this->repo->run('SELECT CAST(ROUND(COALESCE(SUM(qty*unit_price),0),2) AS CHAR) FROM booking_extras WHERE booking_id=?',[$b['id']])->fetchColumn();$extras=R::minor($exact);
+        $end=$b['checkout_at'] ?: ($at ?? $this->now());
+        $exact=(string)$this->repo->run('SELECT '.self::billExtrasSql().' FROM booking_extras WHERE booking_id=?',[$b['id']])->fetchColumn();
         $incidental=(int)$this->repo->run("SELECT COALESCE(SUM(amount_minor),0) FROM stay_incidentals WHERE booking_id=? AND status='approved'",[$b['id']])->fetchColumn();
-        $paid=0;foreach($this->repo->run('SELECT amount FROM payments WHERE booking_id=?',[$b['id']])->fetchAll() as $p) { $paid+=R::minor((string)$p['amount']); }
-        $receiptAdjustments=\Tivoli\Repository\ReceiptAccounting::delta($this->repo,(int)$b['id']);$paid+=$receiptAdjustments;
-        $refunds=(int)$this->repo->run('SELECT COALESCE(SUM(amount_minor),0) FROM stay_refunds WHERE booking_id=?',[$b['id']])->fetchColumn();$paid-=$refunds;$balance=$room+$extras+$incidental-$paid;
+        $payments=$this->repo->run('SELECT amount FROM payments WHERE booking_id=?',[$b['id']])->fetchAll();
+        $receiptAdjustments=\Tivoli\Repository\ReceiptAccounting::delta($this->repo,(int)$b['id']);
+        $refunds=(int)$this->repo->run('SELECT COALESCE(SUM(amount_minor),0) FROM stay_refunds WHERE booking_id=?',[$b['id']])->fetchColumn();
+        ['nights'=>$nights,'room'=>$room,'extras'=>$extras,'paid'=>$paid,'balance'=>$balance]
+            =self::billBase($b,$end,$detail['stay_type']??null,$exact,$incidental,$payments,$receiptAdjustments,$refunds);
         $approval=$this->repo->run('SELECT * FROM stay_checkout_approvals WHERE booking_id=? ORDER BY id DESC LIMIT 1',[$b['id']])->fetch();
         $frozen=$this->repo->run('SELECT * FROM stay_departures WHERE booking_id=?',[$b['id']])->fetch();
         $incident=!$ignoreReported?$this->departureRecord((int)$b['id']):null;
@@ -482,10 +504,19 @@ final class StayService
     {
         $this->access->requirePrivilege($actor, 'bookings.manage');
         $this->installed();
-        $rooms=$this->repo->run("SELECT r.*,COALESCE(s.short_rate,'0.00') short_rate,COALESCE(s.short_enabled,0) short_enabled,COALESCE(s.ready_state,'unverified') ready_state,b.id booking_id,b.guest_name,COALESCE(d.stay_type,'overnight') stay_type,d.due_at,EXISTS(SELECT 1 FROM stay_faults f WHERE f.room_id=r.id AND f.priority='Critical' AND f.status<>'closed') blocked FROM rooms r LEFT JOIN stay_room_settings s ON s.room_id=r.id LEFT JOIN bookings b ON b.room_id=r.id AND b.status='active'".$this->occupancyCondition()." LEFT JOIN stay_details d ON d.booking_id=b.id ORDER BY r.name")->fetchAll();
+        $condition=$this->occupancyCondition();
+        $rooms=$this->repo->run("SELECT r.*,COALESCE(s.short_rate,'0.00') short_rate,COALESCE(s.short_enabled,0) short_enabled,COALESCE(s.ready_state,'unverified') ready_state,b.id booking_id,b.guest_name,COALESCE(d.stay_type,'overnight') stay_type,d.due_at,EXISTS(SELECT 1 FROM stay_faults f WHERE f.room_id=r.id AND f.priority='Critical' AND f.status<>'closed') blocked FROM rooms r LEFT JOIN stay_room_settings s ON s.room_id=r.id LEFT JOIN bookings b ON b.room_id=r.id AND b.status='active'".$condition." LEFT JOIN stay_details d ON d.booking_id=b.id ORDER BY r.name")->fetchAll();
+        // Rooms without a reported departure cannot be held by one. Recheck all candidates
+        // with the same incident reader used for admission, including retractions and security.
+        $reported=[];
+        if($condition!==''){
+            $ids=$this->repo->run("SELECT DISTINCT JSON_UNQUOTE(JSON_EXTRACT(payload,'$.room_id')) FROM finance_events
+                WHERE kind='departure_reported' AND target_type='booking'")->fetchAll(\PDO::FETCH_COLUMN);
+            foreach($ids as $id)$reported[(int)$id]=true;
+        }
         foreach ($rooms as &$room) {
             if (self::physicallyReady($room)) {
-                $room['blocked'] = $this->incidentRoomHeld((int)$room['id']);
+                $room['blocked'] = isset($reported[(int)$room['id']]) && $this->incidentRoomHeld((int)$room['id']);
             }
         }
         unset($room);
@@ -502,17 +533,49 @@ final class StayService
     private function extraRows(): array
     {
         $extras=$this->repo->run("SELECT e.*,COALESCE(m.category,'General') category,COALESCE(m.tracked,1) tracked,COALESCE(m.low_stock,0) low_stock,(m.extra_id IS NOT NULL) configured FROM extras e LEFT JOIN stay_extra_settings m ON m.extra_id=e.id ORDER BY e.active DESC,e.name,e.id")->fetchAll();
-        $heldByItem=[];
-        if((new FinanceService($this->access))->installed())foreach($this->repo->run("SELECT DISTINCT JSON_UNQUOTE(JSON_EXTRACT(payload,'$.extra_id')) FROM finance_events WHERE target_type='stock_issue' AND kind='si_reported'")->fetchAll(\PDO::FETCH_COLUMN) as $extra)$heldByItem[$extra]=\Tivoli\Repository\StockAvailability::hold($this->repo,(int)$extra)['held'];
+        $heldByItem=(new FinanceService($this->access))->installed()
+            ? \Tivoli\Repository\StockAvailability::heldByItem($this->repo) : [];
         foreach($extras as &$extra){$extra['held_qty']=R::decimal($heldByItem[$extra['id']]??0);$extra['available_qty']=R::decimal(R::quantity((string)$extra['stock_qty'])-($heldByItem[$extra['id']]??0));}unset($extra);
         return $extras;
+    }
+
+    public function stockMovements(int $actor):array
+    {
+        $this->access->requirePrivilege($actor,'bookings.manage');
+        $this->installed();
+        return $this->movementRows();
+    }
+
+    private function movementRows():array
+    {
+        return $this->repo->run('SELECT m.*,e.name extra_name FROM stock_movements m JOIN extras e ON e.id=m.extra_id ORDER BY m.id DESC LIMIT 100')->fetchAll();
     }
 
     public function snapshot(int $actor,int $bookingId=0): array
     {
         $this->access->requirePrivilege($actor,'bookings.manage');
         $rooms=$this->roomBoard($actor);
-        $data=['rooms'=>$rooms,'recent'=>$this->repo->run("SELECT b.*,r.name room_name,COALESCE(d.stay_type,'overnight') stay_type FROM bookings b JOIN rooms r ON r.id=b.room_id LEFT JOIN stay_details d ON d.booking_id=b.id WHERE b.status='checked_out' ORDER BY b.checkout_at DESC,b.id DESC LIMIT 100")->fetchAll(),'extras'=>$this->extraRows(),'faults'=>$this->repo->run('SELECT f.*,r.name room_name,EXISTS(SELECT 1 FROM security_audit a WHERE a.target_type=\'room_fault\' AND a.target_id=CAST(f.id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AND a.action=\'stay.fault_attachment_saved\' AND a.outcome=\'succeeded\') attachment_available,EXISTS(SELECT 1 FROM security_audit a WHERE a.target_type=\'room_fault\' AND a.target_id=CAST(f.id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AND a.action=\'stay.repair_attachment_saved\' AND a.outcome=\'succeeded\') repair_attachment_available FROM stay_faults f JOIN rooms r ON r.id=f.room_id ORDER BY f.id DESC LIMIT 100')->fetchAll(),'audits'=>$this->repo->run('SELECT a.*,r.name room_name FROM stay_room_audits a JOIN rooms r ON r.id=a.room_id ORDER BY a.id DESC LIMIT 100')->fetchAll(),'movements'=>$this->repo->run('SELECT m.*,e.name extra_name FROM stock_movements m JOIN extras e ON e.id=m.extra_id ORDER BY m.id DESC LIMIT 100')->fetchAll(),'refunds'=>[],'booking'=>null,'bill'=>null,'payments'=>[],'lines'=>[],'incidentals'=>[],'activity'=>[]];
+        return $this->bookingDetails($actor,$bookingId,[
+            'rooms'=>$rooms,
+            'extras'=>$this->extraRows(),
+            'faults'=>$this->repo->run('SELECT f.*,r.name room_name,EXISTS(SELECT 1 FROM security_audit a WHERE a.target_type=\'room_fault\' AND a.target_id=CAST(f.id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AND a.action=\'stay.fault_attachment_saved\' AND a.outcome=\'succeeded\') attachment_available,EXISTS(SELECT 1 FROM security_audit a WHERE a.target_type=\'room_fault\' AND a.target_id=CAST(f.id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_unicode_ci AND a.action=\'stay.repair_attachment_saved\' AND a.outcome=\'succeeded\') repair_attachment_available FROM stay_faults f JOIN rooms r ON r.id=f.room_id ORDER BY f.id DESC LIMIT 100')->fetchAll(),
+            'audits'=>$this->repo->run('SELECT a.*,r.name room_name FROM stay_room_audits a JOIN rooms r ON r.id=a.room_id ORDER BY a.id DESC LIMIT 100')->fetchAll(),
+            'movements'=>$this->movementRows(),
+        ]);
+    }
+
+    /** Guest views use the original bill and audit, without unrelated property and stock registers. */
+    public function guestAccount(int $actor,int $bookingId,bool $withExtras=false):array
+    {
+        $this->access->requirePrivilege($actor,'bookings.manage');
+        $this->installed();
+        if($bookingId<1)throw new RuntimeException('Guest account not found.');
+        return $this->bookingDetails($actor,$bookingId,$withExtras?['extras'=>$this->extraRows()]:[]);
+    }
+
+    private function bookingDetails(int $actor,int $bookingId,array $data):array
+    {
+        $data+=['refunds'=>[],'booking'=>null,'bill'=>null,'payments'=>[],'lines'=>[],'incidentals'=>[],'activity'=>[]];
         if ($bookingId>0) {
             $b=$this->repo->run("SELECT b.*,r.name room_name,r.type,d.stay_type,d.gender detail_gender,d.id_type,d.identity_verified,d.payment_attested,d.room_checked,d.due_at,EXISTS(SELECT 1 FROM stay_identity i WHERE i.booking_id=b.id) identity_available FROM bookings b JOIN rooms r ON r.id=b.room_id LEFT JOIN stay_details d ON d.booking_id=b.id WHERE b.id=?",[$bookingId])->fetch();
             if (!$b) { throw new RuntimeException('Guest account not found.'); }$b['stay_type']=$b['stay_type'] ?? 'overnight';$b['gender']=$b['detail_gender'] ?? $b['gender'];$data['booking']=$this->displayDeparture($b);$data['bill']=$this->bill($b);$data['departure_case']=$this->departureRecord($bookingId);

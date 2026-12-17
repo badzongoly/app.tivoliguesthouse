@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+use Tivoli\Assurance\FinanceLedger;
 use Tivoli\Assurance\Metrics;
 use Tivoli\Assurance\ReportService;
 use Tivoli\Assurance\SyntheticGuard;
@@ -115,7 +116,27 @@ $r->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
 $r->db->exec('START TRANSACTION READ ONLY');
 try {
     $summary=$finance->summary($day,$day);
-    $m=(new Metrics($a,$now))->read($owner,$day,$day,$summary,$finance->cash());
+    $ledger = new FinanceLedger($a,$owner);
+    verifyMetric($summary===$finance->summary($day,$day,$ledger), 'Every summary field matches the ordinary Finance calculation');
+    $cash=$finance->cash();
+    $projection=$finance->cash($ledger);
+    // The compact reader discards display names and the duplicate JSON string on deposit events.
+    $cashEvidence=static function (array $source): array {
+        foreach ($source['deposits'] as &$deposit) {
+            $deposit=array_intersect_key($deposit,array_flip(['id','kind','target_type','target_id','amount_minor',
+                'effective_date','actor_id','created_at','data']));
+            ksort($deposit);
+        }
+        unset($deposit);
+        return $source;
+    };
+    verifyMetric($cashEvidence($cash)===$cashEvidence($projection), 'Cash rows, custody, outstanding deposits and confirmed credits match Finance');
+    verifyMetric($finance->openMoMoDiscrepancies($day,$day)===$finance->openMoMoDiscrepancies($day,$day,$ledger),
+        'MoMo exceptions match the ordinary finance reader');
+    unset($projection,$ledger);
+    $activeBills = null;
+    $m=(new Metrics($a,$now))->read($owner,$day,$day,$summary,$cash,$activeBills);
+    unset($cash);
     $departed=array_column(OwnerGuestBalances::read($r,$finance->events()),'balance','id');
 } finally {
     $r->db->rollBack();
@@ -157,6 +178,11 @@ verifyMetric(array_map('intval',array_column($log['rows'],'id'))===[$changes[1],
     'T02 Payment Log preserves both sides of one correction plus the reference annotation');
 $bill=$stay->bill($r->run('SELECT * FROM bookings WHERE id=?',[$active])->fetch(),$now);
 verifyMetric($bill['extras']===4993 && $bill['paid']===20000 && $bill['balance']===4993,'T08 live bill uses once-per-booking rounding');
+verifyMetric($activeBills[$active]===['balance'=>$bill['balance'],'legacy_unknown'=>$bill['legacy_unknown']]
+    && $activeBills[$unknownRate]===['balance'=>null,'legacy_unknown'=>true]
+    && !array_intersect_key($activeBills,array_flip($departures))
+    && array_keys($m)===['rows','coverage','amounts','counts','source_ids','custody'],
+    'Shared balances match live active bills without extra report fields or unknown-rate estimates');
 $child=proc_open([PHP_BINARY,__FILE__,'--export',$day],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
 if (!is_resource($child)) throw new RuntimeException('Unable to launch guarded CSV check.');
 fclose($pipes[0]);

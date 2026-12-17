@@ -19,7 +19,8 @@ final class Investigations
 {
     public function __construct(private readonly AccessService $access, private readonly string $now) {}
 
-    public function collect(int $actor, string $start, string $end, array $rows, array $cash, array $days): array
+    /** @param array<int,array{legacy_unknown:bool,balance:?int}>|null $activeBills Bills already read by Metrics in this transaction. */
+    public function collect(int $actor, string $start, string $end, array $rows, array $cash, array $days, ?array $activeBills=null): array
     {
         if (!$this->access->repo->db->inTransaction()) {
             throw new RuntimeException('An active assurance snapshot is required.');
@@ -30,16 +31,16 @@ final class Investigations
         $rules->money($cash,$rows,$this->movements($rows));
         $this->weekly($rules,$rows);
         $rules->register($rows);
-        $this->stays($rules);
+        $this->stays($rules,$activeBills);
         $rules->references($this->incomingSources(),$start,$end);
         $this->administration($rules,$actor,$start,$end);
-        $stock = new StockCountService($this->access,$this->now);
+        $counts=[];
         foreach ($rows as $row) {
             if (!$row['resolved'] && !$row['unavailable'] && preg_match('/^stock_count:(\d+)$/D',$row['key'],$m)) {
-                $id=(int)$m[1];
-                $rules->stock($id,$stock->detail($actor,$id));
+                $counts[]=(int)$m[1];
             }
         }
+        if ($counts) (new StockCountService($this->access,$this->now))->assuranceFindings($actor,$counts,$rules);
         return $rules->all();
     }
 
@@ -111,15 +112,16 @@ final class Investigations
         $rules->carries($events,$states);
     }
 
-    private function stays(InvestigationRules $rules): void
+    private function stays(InvestigationRules $rules, ?array $activeBills): void
     {
         $repo=$this->access->repo;
         $stays=new StayService($this->access,$this->now);
         $source=DepartureFacts::source(true);
         foreach ($repo->run("SELECT b.id,b.rate_per_night,b.checkin_at,b.checkout_at,d.stay_type,d.due_at
             FROM ($source) b LEFT JOIN stay_details d ON d.booking_id=b.id
-            WHERE b.operational_status='active' ORDER BY b.id")->fetchAll() as $b) {
-            $rules->active($b,$stays->bill($b));
+            WHERE b.operational_status='active' AND b.status='active' ORDER BY b.id")->fetchAll() as $b) {
+            // Keep the original bill checks for missing rates or an unavailable metrics source.
+            $rules->active($b,$activeBills[(int)$b['id']] ?? $stays->bill($b));
         }
         $reviewed=StayService::incidentalReviewedSql();
         foreach ($repo->run("SELECT q.id,q.booking_id,q.amount_minor,q.created_at,b.operational_status AS status
@@ -129,27 +131,27 @@ final class Investigations
         }
     }
 
-    private function incomingSources(): array
+    /** Yield original receipt order without retaining a second list of effective positions. */
+    private function incomingSources(): \Generator
     {
         $repo=$this->access->repo;
-        $rows=$repo->run('SELECT p.id,p.booking_id,p.amount,p.created_at,p.method,s.reference_no
+        $sql='SELECT p.id,p.booking_id,p.amount,p.created_at,p.method,s.reference_no
             FROM payments p LEFT JOIN stay_receipts s ON p.id=s.payment_id
-            WHERE p.id>(SELECT payment_cursor FROM finance_schema WHERE id=1) ORDER BY p.id')->fetchAll();
-        $sources=[];
-        foreach (ReceiptAccounting::project($repo,$rows) as $p) {
+            WHERE p.id>(SELECT payment_cursor FROM finance_schema WHERE id=1) ORDER BY p.id';
+        foreach (ReceiptAccounting::project($repo,$repo->run($sql)->fetchAll()) as $p) {
             $position=$p['position'];
             if (!in_array($position['method'],['cash','momo'],true) || $position['amount']<=0) continue;
-            $sources[]=['type'=>'payment','id'=>$p['id'],'booking_id'=>$p['booking_id'],
+            yield ['type'=>'payment','id'=>$p['id'],'booking_id'=>$p['booking_id'],
                 'method'=>$position['method'],'amount_minor'=>$position['amount'],
                 'date'=>substr((string)$p['created_at'],0,10),'created_at'=>$p['created_at'],'reference'=>$position['reference']??''];
         }
-        foreach ($repo->run("SELECT id,effective_date,created_at,JSON_UNQUOTE(JSON_EXTRACT(payload,'$.reference')) AS reference_no
+        $income=$repo->run("SELECT id,effective_date,created_at,JSON_UNQUOTE(JSON_EXTRACT(payload,'$.reference')) AS reference_no
             FROM finance_events WHERE kind='income_recorded' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.method'))='momo'
-            ORDER BY id")->fetchAll() as $i) {
-            $sources[]=['type'=>'income','id'=>$i['id'],'method'=>'momo','date'=>$i['effective_date'],'created_at'=>$i['created_at'],
+            ORDER BY id");
+        while ($i=$income->fetch()) {
+            yield ['type'=>'income','id'=>$i['id'],'method'=>'momo','date'=>$i['effective_date'],'created_at'=>$i['created_at'],
                 'reference'=>$i['reference_no']??''];
         }
-        return $sources;
     }
 
     private function administration(InvestigationRules $rules,int $actor,string $start,string $end): void

@@ -84,6 +84,21 @@ $refs=[
 $rules->references($refs,'2026-12-13','2026-12-13');
 expectRule(count(findings($rules,'duplicate_reference'))===1 && count(findings($rules,'reference_gap'))===1,'one duplicate group and one optional reference gap');
 expectRule(!findings($rules,'momo_difference'),'reference gaps never treated as payment failure');
+$stream = new InvestigationRules($now);
+$outside = ['type'=>'payment','booking_id'=>20,'date'=>'2026-12-10','reference'=>' test-match '];
+$window = ['type'=>'income','id'=>12,'date'=>'2026-12-13','reference'=>'TEST-MATCH','created_at'=>'2026-12-13 12:00:00'];
+$sources = [
+    ['id'=>9]+$outside, ['id'=>10]+$outside, $window, ['id'=>11]+$outside,
+    ['id'=>13,'reference'=>'unrelated']+$outside, ['id'=>14,'reference'=>'unrelated']+$outside,
+    ['id'=>15,'reference'=>'  ']+$outside
+];
+$stream->references((static function () use ($sources) { yield from $sources; })(),'2026-12-13','2026-12-13');
+$matches=$stream->all();
+expectRule(count($matches)===1 && $matches[0]['rule']==='duplicate_reference'
+    && $matches[0]['source']==='Income #12, Receipt #10, Receipt #11, Receipt #9'
+    && $matches[0]['path']==='finance.php?page=income' && $matches[0]['since']===$window['created_at']
+    && !str_contains(strtolower(serialize($matches)),'test-match'),
+    'All cross-period IDs retained in lexical order with the first in-period source and no raw reference');
 $rules->active(['id'=>10,'stay_type'=>'short','due_at'=>$now,'checkin_at'=>'2026-12-14 06:00:00'],['legacy_unknown'=>false,'balance'=>0]);
 expectRule(!findings($rules,'active_balance'),'short stay at exact due time');
 $rules->active(['id'=>11,'stay_type'=>'short','due_at'=>'2026-12-14 07:59:59','checkin_at'=>'2026-12-14 06:00:00'],['legacy_unknown'=>false,'balance'=>0]);

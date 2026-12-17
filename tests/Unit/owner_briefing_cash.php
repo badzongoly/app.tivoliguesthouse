@@ -35,6 +35,7 @@ final class BriefingCashDb extends PDO
 
 final class BriefingCashQuery extends PDOStatement
 {
+    private ?array $rows = null;
     private array $args = [];
     public function __construct(private BriefingCashDb $db, private string $sql) {}
     public function execute(?array $params=null): bool
@@ -46,6 +47,10 @@ final class BriefingCashQuery extends PDOStatement
 
     public function fetch(int $mode=PDO::FETCH_DEFAULT, int $cursorOrientation=PDO::FETCH_ORI_NEXT, int $cursorOffset=0): mixed
     {
+        if (str_contains($this->sql,'FROM finance_events f JOIN users')) {
+            $this->rows ??= $this->fetchAll();
+            return array_shift($this->rows) ?? false;
+        }
         if (str_contains($this->sql, 'FROM users u JOIN security_accounts')) return ['active'=>1];
         throw new LogicException('Unexpected account query');
     }

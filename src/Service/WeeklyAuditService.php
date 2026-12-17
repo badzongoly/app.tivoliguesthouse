@@ -71,8 +71,17 @@ final class WeeklyAuditService
         $this->access->audit($actor,'weekly_audit.source','weekly_audit',(string)$id,'succeeded',['event_id'=>$event,'kind'=>$kind,'source_id'=>$source]);return $id;
     }
     public function detail(int $actor,int $id):array{
-        $this->permit($actor);$r=$this->access->repo;$root=$r->run("SELECT * FROM finance_events WHERE id=? AND target_type='weekly_audit' AND kind='wa_created'",[$id])->fetch();if(!$root)throw new RuntimeException('Follow-up not found.');$root['data']=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);$source=$root['data']['source'];
-        $history=$r->run("SELECT e.*,u.name actor_name FROM finance_events e LEFT JOIN users u ON u.id=e.actor_id WHERE target_type='weekly_audit' AND target_id=? ORDER BY e.id",[(string)$id])->fetchAll();$status='unassigned';$assignee=0;$due='';$sources=[];$bindings=[];$lastDone=null;
+        $this->permit($actor);
+        $r=$this->access->repo;
+        $root=$r->run("SELECT * FROM finance_events WHERE id=? AND target_type='weekly_audit' AND kind='wa_created'",[$id])->fetch();
+        if(!$root)throw new RuntimeException('Follow-up not found.');
+        $history=$r->run("SELECT e.*,u.name actor_name FROM finance_events e LEFT JOIN users u ON u.id=e.actor_id WHERE target_type='weekly_audit' AND target_id=? ORDER BY e.id",[(string)$id])->fetchAll();
+        return $this->followup($actor,$id,$root,$history,$this->broadReader($actor));
+    }
+    private function followup(int $actor,int $id,array $root,array $history,bool $broad,?array &$staff=null):array{
+        $r=$this->access->repo;
+        $root['data']=json_decode($root['payload'],true,512,JSON_THROW_ON_ERROR);$source=$root['data']['source'];
+        $status='unassigned';$assignee=0;$due='';$sources=[];$bindings=[];$lastDone=null;
         foreach($history as &$e){$e['data']=json_decode($e['payload'],true,512,JSON_THROW_ON_ERROR);$d=$e['data'];switch($e['kind']){
             case 'wa_source':$sources[]=$d['source'];if($status==='review')$status=$assignee?'assigned':'unassigned';break;
             case 'wa_assigned':$assignee=$d['assignee'];$due=$d['due_date'];$status='assigned';break;
@@ -81,16 +90,31 @@ final class WeeklyAuditService
             case 'wa_closed':$status='closed';break;
             case 'wa_fault_linked':$bindings[$d['source_id']]=$d['fault_id'];break;
         }}unset($e);
-        if(!$this->broadReader($actor)&&$assignee!==$actor&&!array_filter($sources,fn($s)=>$s['actor_id']===$actor))throw new PermissionDenied('This follow-up belongs to another staff member.');
+        if(!$broad&&$assignee!==$actor&&!array_filter($sources,fn($s)=>$s['actor_id']===$actor))throw new PermissionDenied('This follow-up belongs to another staff member.');
         $faults=[];$unsafeArea=false;$unlinked=[];
         foreach($sources as &$s){if($s['kind']==='area'&&$s['result']==='unsafe')$unsafeArea=true;if($s['kind']!=='room'||$s['result']!=='unsafe')continue;$s['fault_id']=$bindings[$s['source_id']]??$s['fault_id'];if(!$s['fault_id']){$unlinked[]=$s['source_id'];continue;}$f=$r->run('SELECT id,room_id,priority,status FROM stay_faults WHERE id=?',[$s['fault_id']])->fetch();if(!$f||(string)$f['room_id']!==$s['location_id']||$f['priority']!=='Critical'){$unlinked[]=$s['source_id'];continue;}$faults[]=$f;}unset($s);
-        $eligible=false;if($assignee)try{$this->permit($assignee);$eligible=true;}catch(PermissionDenied){}
-        $version=$this->hash([$id,array_column($history,'id'),$faults,$unlinked,$eligible]);$name=$assignee?$r->run('SELECT name FROM users WHERE id=?',[$assignee])->fetchColumn():'';
+        if(isset($staff[$assignee])){
+            [$eligible,$name]=$staff[$assignee];
+        }else{
+            $eligible=false;if($assignee)try{$this->permit($assignee);$eligible=true;}catch(PermissionDenied){}
+            $name=$assignee?$r->run('SELECT name FROM users WHERE id=?',[$assignee])->fetchColumn():'';
+            if($staff!==null)$staff[$assignee]=[$eligible,$name];
+        }
+        $version=$this->hash([$id,array_column($history,'id'),$faults,$unlinked,$eligible]);
         return compact('root','source','sources','history','status','assignee','due','faults','unlinked','unsafeArea','version','lastDone','eligible')+['assignee_name'=>$name,'overdue'=>$due!==''&&$due<substr($this->now(),0,10)&&$status!=='closed'];
     }
     public function listing(int $actor,bool $closed=false,int $before=0):array{
         $this->permit($actor);$rows=[];$next=0;$ids=$this->access->repo->run("SELECT id FROM finance_events WHERE kind='wa_created' AND target_type='weekly_audit'".($before?' AND id<?':'').' ORDER BY id DESC',$before?[$before]:[])->fetchAll(\PDO::FETCH_COLUMN);
-        foreach($ids as $id){try{$c=$this->detail($actor,(int)$id);}catch(PermissionDenied){continue;}if(($c['status']==='closed')!==$closed)continue;if(count($rows)===50){$next=(int)end($rows)['root']['id'];break;}$rows[]=$c;}return compact('rows','next');
+        $staff=[];$broad=$this->broadReader($actor);
+        foreach(\Tivoli\Repository\WorkflowHistory::pages($this->access->repo,'weekly_audit',$ids) as $id=>[$root,$history]){
+            try{$c=$this->followup($actor,$id,$root,$history,$broad,$staff);}catch(PermissionDenied){continue;}
+            if(($c['status']==='closed')!==$closed)continue;
+            if(count($rows)===50){$next=(int)end($rows)['root']['id'];break;}
+            $rows[]=$c;
+        }
+        $this->permit($actor);
+        if($broad&&!$this->broadReader($actor))throw new PermissionDenied('Weekly audit access changed.');
+        return compact('rows','next');
     }
     public function openChoices(int $actor,string $kind):array{
         $this->requireAuditor($actor);if(!in_array($kind,['room','area'],true))throw new RuntimeException('Invalid audit type.');$rows=[];

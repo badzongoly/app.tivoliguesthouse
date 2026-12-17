@@ -19,18 +19,19 @@ trait InvestigationMoney
     private static function historyStart(array $row): string
     {
         $events=$row['history'] ?? [];
-        return $events ? end($events)['at'] : '';
+        return $events ? $events[array_key_last($events)]['at'] : '';
     }
 
     private static function deadline(array $allocations,array $dueByReceipt): string
     {
-        $dates=[];
+        $earliest=null;
         foreach ($allocations as $source=>$value) {
             if ($value<=0) continue;
             if (!isset($dueByReceipt[$source])) return '';
-            $dates[]=$dueByReceipt[$source];
+            $date=$dueByReceipt[$source];
+            if ($earliest===null || $date<$earliest) $earliest=$date;
         }
-        return $dates ? min($dates) : '';
+        return $earliest ?? '';
     }
 
     public function money(array $cash, array $rows, array $context=[]): void
@@ -172,31 +173,41 @@ trait InvestigationMoney
     }
 
     /** Effective incoming references only. An optional blank is never itself a failed payment. */
-    public function references(array $sources, string $start, string $end): void
+    public function references(iterable $sources, string $start, string $end): void
     {
         $groups=[];
         $blanks=[];
         $sameSecond=[];
         foreach ($sources as $s) {
             $date=$s['date'];
-            $key=($s['type']==='payment'?'Receipt':'Income').' #'.(int)$s['id'];
-            $path=$s['type']==='payment' ? 'occupancy.php?booking_id='.(int)$s['booking_id'].'&tab=payments#stay-bill'
-                : 'finance.php?page=income';
             $inPeriod=$date>=$start && $date<=$end;
+            $momo=($s['method']??'momo')==='momo';
+            if (!$inPeriod && !$momo) continue;
+            $key=($s['type']==='payment'?'Receipt':'Income').' #'.(int)$s['id'];
+            if ($inPeriod) {
+                $path=$s['type']==='payment' ? 'occupancy.php?booking_id='.(int)$s['booking_id'].'&tab=payments#stay-bill'
+                    : 'finance.php?page=income';
+            }
             $value=trim((string)$s['reference']);
             if ($inPeriod && $s['type']==='payment' && !empty($s['created_at']) && ($s['amount_minor']??0)>0) {
                 $identity=implode(':',[(int)$s['booking_id'],$s['method'],$s['amount_minor'],$s['created_at']]);
                 $sameSecond[$identity][$key]=['path'=>$path,'blank'=>$value==='','at'=>$s['created_at']];
             }
-            if (($s['method']??'momo')!=='momo') continue;
+            if (!$momo) continue;
             if ($value==='') {
                 if ($inPeriod && !isset($this->reportedReceipts[$s['type']][(int)$s['id']])) {
                     $blanks[$key]=[$path,$s['created_at'] ?? ''];
                 }
                 continue;
             }
-            $hash=hash('sha256',mb_strtolower($value,'UTF-8'));
-            $groups[$hash][$key]=['path'=>$path,'period'=>$inPeriod,'date'=>$date,'created_at'=>$s['created_at']??''];
+            // A single historical reference only needs its source ID. Expand the group on a match.
+            $hash=hash('sha256',mb_strtolower($value,'UTF-8'),true);
+            if (!$inPeriod && !isset($groups[$hash])) {
+                $groups[$hash]=$key;
+                continue;
+            }
+            if (is_string($groups[$hash]??null)) $groups[$hash]=[$groups[$hash]=>null];
+            $groups[$hash][$key]=$inPeriod ? [$path,$s['created_at']??''] : null;
         }
         foreach ($sameSecond as $group) {
             if (count($group)<2 || !in_array(true,array_column($group,'blank'),true)) continue;
@@ -216,13 +227,13 @@ trait InvestigationMoney
                 'Period information only. No routine matching or new receipt is required.');
         }
         foreach ($groups as $group) {
-            if (count($group)<2) continue;
-            $selected=array_filter($group,static fn($r)=>$r['period']);
+            if (is_string($group) || count($group)<2) continue;
+            $selected=array_filter($group);
             if (!$selected) continue;
             $ids=array_keys($group); sort($ids,SORT_STRING);
-            $first=reset($selected);
+            [$path,$at]=reset($selected);
             $this->flag('duplicate_reference',implode('|',$ids),'medium','Repeated MoMo reference',
-                implode(', ',$ids),$first['path'],'Possible duplicate or shared reference',null,'Owner','',$first['created_at'],
+                implode(', ',$ids),$path,'Possible duplicate or shared reference',null,'Owner','',$at,
                 'Compare each listed original with independent evidence. A repeated reference is a candidate only.',
                 'This period check clears if the effective records no longer share a reference.');
         }
