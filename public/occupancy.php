@@ -1,5 +1,10 @@
 <?php
-if(($_GET['section']??null)==='housekeeping'){require __DIR__.'/housekeeping.php';return;}
+if (array_key_exists('payment_status', $_GET)) {
+    require dirname(__DIR__).'/src/Security/require_browser_json.php';
+} elseif (($_GET['section']??null)==='housekeeping') {
+    require __DIR__.'/housekeeping.php';
+    return;
+}
 require_once dirname(__DIR__).'/src/Security/require_login.php';
 require_once dirname(__DIR__).'/bootstrap/stays.php';
 $service=stay_service();$actor=(int)$user['id'];$isAdmin=access_service()->repo->isAdmin($actor);$canAuthorizeDeparture=(new \Tivoli\Service\FinanceService(access_service()))->canPostLate($actor);
@@ -9,7 +14,7 @@ if (array_key_exists('payment_status', $_GET)) {
     $key = $_GET['payment_status'];
     try {
         access_service()->requirePrivilege($actor, 'bookings.manage');
-        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET' || !is_string($key) || !preg_match('/^[a-f0-9]{32}$/D',$key)) {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET' || count($_GET) !== 1 || !is_string($key) || !preg_match('/^[a-f0-9]{32}$/D',$key)) {
             http_response_code(400);
             echo '{"status":"invalid"}';
             exit;

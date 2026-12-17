@@ -1,4 +1,5 @@
 <?php
+if (isset($_GET['room_token'])) require dirname(__DIR__).'/src/Security/require_browser_json.php';
 require_once dirname(__DIR__).'/src/Security/require_login.php';
 require_once dirname(__DIR__).'/bootstrap/stays.php';
 use Tivoli\Service\HousekeepingService;
@@ -8,11 +9,16 @@ $page=is_string($_GET['page']??null)&&in_array($_GET['page'],['board','owner','a
 $id=filter_var($_GET['id']??0,FILTER_VALIDATE_INT)?:0;$roomId=filter_var($_GET['room_id']??0,FILTER_VALIDATE_INT)?:0;$before=max(0,filter_var($_GET['before']??0,FILTER_VALIDATE_INT)?:0);$reviewId=filter_var($_GET['inspection_id']??0,FILTER_VALIDATE_INT)?:0;
 $form=is_string($_GET['form']??null)?$_GET['form']:'';$values=$_SERVER['REQUEST_METHOD']==='POST'?array_filter($_POST,'is_string'):[];$key=preg_match('/^[a-f0-9]{32}$/D',$values['operation_key']??'')?$values['operation_key']:bin2hex(random_bytes(16));
 $fromStay=max(0,filter_var($_GET['from_stay']??0,FILTER_VALIDATE_INT)?:0);$readOnly=$fromStay>0;
-if(($_SERVER['REQUEST_METHOD']??'GET')==='GET'&&($_GET['room_token']??null)==='1'){
+if(isset($_GET['room_token'])){
  header('Content-Type: application/json; charset=UTF-8');
  header('Cache-Control: no-store');
+ if (($_SERVER['REQUEST_METHOD']??'') !== 'GET') {
+  header('Allow: GET');
+  http_response_code(405);
+  exit('{"error":"Unsupported method."}');
+ }
  try{
-  if(!$roomId)throw new RuntimeException('Choose a room.');
+  if($_GET['room_token']!=='1'||$roomId<1||array_diff(array_keys($_GET),['room_token','room_id','section']))throw new RuntimeException('Choose a room.');
   echo json_encode(['token'=>$s->room($actor,$roomId)['token']],JSON_THROW_ON_ERROR);
  }catch(Throwable $e){
   http_response_code($e instanceof \Tivoli\Security\PermissionDenied?403:400);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 use Tivoli\Repository\StaffChatRepository;
 use Tivoli\Security\PermissionDenied;
 
+if (isset($_GET['feed'])) require dirname(__DIR__).'/src/Security/require_browser_json.php';
 require dirname(__DIR__).'/src/Security/require_login.php';
 
 function chat_id(mixed $value): int
