@@ -8,7 +8,7 @@ use Throwable;
 /** One PDO transaction for each complete guest/stock operation and its durable audit. */
 final class StayService
 {
-    use DepartureIncidents;
+    use DepartureIncidents, PendingIncidentals;
     public readonly \Tivoli\Repository\AccessRepository $repo;
     public function __construct(private readonly AccessService $access, private readonly ?string $clock=null) { $this->repo=$access->repo; }
     public static function money(int $minor): string { return R::decimal($minor); }
@@ -127,6 +127,9 @@ final class StayService
                 $capability=match($action){'extra_save','extra_categories'=>'extras.manage','stock_in','stock_count'=>'stock.manage','inspection_checklist','cleaning_checklist','area_catalogue','area_audit','area_followup','room_save','fault','repair','release_fault','clean','inspect','room_audit'=>'rooms.manage',default=>'bookings.manage'};
                 if(!in_array($action,['room_audit','area_audit'],true))$this->access->requirePrivilege($actor,$capability);
                 if($action==='refund'&&!(new FinanceService($this->access,$this->now()))->canPostLate($actor))throw new \Tivoli\Security\PermissionDenied('Only the configured finance owner records guest refunds.');
+                if ($action==='incidental_followup' && !(new FinanceService($this->access))->canPostLate($actor)) {
+                    throw new \Tivoli\Security\PermissionDenied('Only the designated finance owner may record incidental follow-up.');
+                }
                 $prior=$this->repo->run('SELECT * FROM stay_operations WHERE actor_id=? AND operation_key=?',[$actor,$operationKey])->fetch();
                 if ($prior) { if (!hash_equals($prior['fingerprint'],$fingerprint)) { throw new RuntimeException('This form was already used with different details.'); } return self::operationResult(json_decode($prior['result_json'],true,512,JSON_THROW_ON_ERROR)); }
                 $postedAt=$this->now();
@@ -152,6 +155,7 @@ final class StayService
     private function command(int $actor,string $action,array $in,string $postedAt): array
     {
         $bookingId=(int)($in['booking_id'] ?? 0);$id=(int)($in['id'] ?? 0);$reason=R::text($in['reason'] ?? '',500);
+        if ($action==='incidental_followup') return $this->incidentalFollowup($actor, $bookingId, $in);
         if(in_array($action,['report_departure','secure_departure_room','review_departure','departure_followup','collect_outstanding'],true))return $this->departureCommand($actor,$action,$in,$postedAt);
         if($action==='recover_receipt'){
             if(!$this->recoveryInstalled()) throw new RuntimeException('Departed receipt recovery setup is required.');
@@ -257,6 +261,13 @@ final class StayService
             if ($action==='checkout') {
                 if ($bill['balance']>0 && !$bill['approval']) { throw new RuntimeException('Clear all outstanding or obtain finance owner authorization for checkout.'); }
                 if (empty($in['extras_checked']) || empty($in['keys_returned'])) { throw new RuntimeException('Review the bill and recover the keys before departure.'); }
+                $pending = $this->repo->run("SELECT * FROM stay_incidentals WHERE booking_id=? AND status='pending' ORDER BY id FOR UPDATE", [$bookingId])->fetchAll();
+                $exception = self::incidentalException($pending, $in);
+                if ($exception) {
+                    $key = self::incidentalKey($bookingId, $actor, 'checkout|'.$exception['pending_incidental_token']);
+                    $exception['incidental_reason_cipher'] = \Tivoli\Infrastructure\ResetEnvelope::encode(['text'=>$exception['incidental_reason']],$key);
+                    unset($exception['incidental_reason']);
+                }
                 $occupants=$this->repo->run("SELECT b.id FROM bookings b WHERE b.room_id=? AND b.status='active'".$this->occupancyCondition()." FOR UPDATE",[$b['room_id']])->fetchAll(\PDO::FETCH_COLUMN);
                 if (count($occupants)!==1 || (int)$occupants[0]!==$bookingId) { throw new RuntimeException('Resolve the room occupancy conflict before departure.'); }
                 $now=$transitionAt;
@@ -264,7 +275,7 @@ final class StayService
                 $this->repo->run('INSERT INTO stay_departures(booking_id,room_minor,extras_minor,incidental_minor,paid_minor,balance_minor,actor_id,departed_at,note,refund_cursor) VALUES(?,?,?,?,?,?,?,?,?,?)',[$bookingId,$bill['room'],$bill['extras'],$bill['incidental'],$bill['paid'],$bill['balance'],$actor,$now,$reason,(int)$this->repo->run('SELECT COALESCE(MAX(id),0) FROM stay_refunds WHERE booking_id=?',[$bookingId])->fetchColumn()]);
                 ReceiptCorrectionService::captureSnapshot($this->access,$actor,$bookingId,$postedAt);\Tivoli\Repository\ChargeAccounting::snapshot($this->access,$actor,$bookingId,$postedAt);
                 $this->settings((int)$b['room_id']);$this->repo->run("UPDATE rooms SET status='dirty' WHERE id=?",[$b['room_id']]);$this->repo->run("UPDATE stay_room_settings SET ready_state='cleaning' WHERE room_id=?",[$b['room_id']]);
-                return ['booking_id'=>$bookingId,'audit'=>['departed_at'=>$now,'balance'=>$bill['balance'],'note'=>$reason,'approval_id'=>$bill['approval_record']['id'] ?? null]];
+                return ['booking_id'=>$bookingId,'audit'=>['departed_at'=>$now,'balance'=>$bill['balance'],'note'=>$reason,'approval_id'=>$bill['approval_record']['id'] ?? null]+$exception];
             }
             if ($action==='extra') {
                 $x=$this->row('extras',(int)($in['extra_id'] ?? 0));$m=$this->repo->run('SELECT * FROM stay_extra_settings WHERE extra_id=?',[$x['id']])->fetch() ?: ['tracked'=>1];
@@ -523,6 +534,7 @@ final class StayService
                 && $data['bill']['checkout_balance']!==null && !$data['bill']['legacy_unknown'] && $data['bill']['balance']>0
                 && (new FinanceService($this->access))->canPostLate($actor);
             $data['lines']=$this->repo->run('SELECT * FROM booking_extras WHERE booking_id=? ORDER BY id',[$bookingId])->fetchAll();$data['incidentals']=$this->repo->run('SELECT * FROM stay_incidentals WHERE booking_id=? ORDER BY id',[$bookingId])->fetchAll();
+            if ($b['status']==='checked_out') $data['incidental_review']=$this->incidentalReviewDetails($actor,$bookingId,$data['incidentals']);
             if($this->repo->isAdmin($actor))$data['activity']=$this->repo->run("SELECT action,occurred_at created_at,details payload FROM security_audit WHERE target_type='booking' AND target_id=? AND action LIKE 'stay.%' ORDER BY id DESC LIMIT 100",[(string)$bookingId])->fetchAll();
             $this->access->audit($actor,'stay.viewed','booking',(string)$bookingId,'succeeded');
         }

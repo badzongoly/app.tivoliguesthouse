@@ -106,6 +106,7 @@ try {
             if($action==='checkout'&&$balance>0&&empty($snapshot['bill']['approval']))throw new RuntimeException('Clear the outstanding balance or obtain Eugene’s checkout authorization.');
             if($action==='clear_balance'&&$balance<=0)throw new RuntimeException('There is no outstanding balance to clear.');
             if($action==='checkout'&&(!isset($input['extras_checked'])||!isset($input['keys_returned'])))throw new RuntimeException('Review the guest bill and recover the keys before confirming departure.');
+            if ($action==='checkout') $service::incidentalException($snapshot['incidentals'], $input);
             $token=bin2hex(random_bytes(24));
             $_SESSION['stay_confirmations'][$token]=['actor'=>$actor,'action'=>$action,'operation_key'=>$operationKey,'input'=>$input,'balance'=>$balance,'guest'=>$guest['guest_name'],'room'=>$guest['room_name'] ?? $guest['room_id'],'expires'=>time()+600];
             header('Location: '.stay_url(['booking_id'=>$bookingId,'confirm'=>$token]).'#stay-action');exit;
@@ -125,6 +126,8 @@ try {
         if(isset($token))unset($_SESSION['stay_confirmations'][$token]);
         $_SESSION['stay_notice']=match($action){'report_departure'=>'Departure reported. Eugene’s review is pending.','secure_departure_room'=>'Room vacancy and access security recorded.','review_departure'=>'Departure review recorded. Original evidence is retained.','departure_followup'=>'Collection follow-up recorded.','collect_outstanding'=>'Outstanding payment recorded by '.(string)$user['name'].'.','checkin'=>'Guest checked in. Payment recorded by '.(string)$user['name'].'.','clear_balance'=>'Full payment recorded by '.(string)$user['name'].'. Review and confirm departure separately.','checkout'=>'Departure recorded. Room sent for cleaning.','allow_checkout'=>'Checkout exception saved. The outstanding balance remains on the guest account.','payment'=>'Payment recorded by '.(string)$user['name'].'.','recover_receipt'=>'Recovered receipt recorded. The checkout snapshot is retained.','extra'=>'Extra posted to the guest account.','extra_save'=>'Extra saved. Existing purchases retain their original prices.',default=>'Action recorded.'};
         unset($_SESSION['stay_notice_operation']);
+        if ($action==='incidental_followup') $_SESSION['stay_notice']='Owner follow-up recorded. The bill and posted amounts are unchanged.';
+        if ($action==='checkout' && !empty($input['incidental_token'])) $_SESSION['stay_notice'].=' Pending incidentals remain with the owner for review.';
         if (!empty($result['payment_id'])) {
             $_SESSION['stay_notice'].=' Receipt #'.(int)$result['payment_id'].'.';
             $_SESSION['stay_notice_operation']=$operationKey;
@@ -152,7 +155,10 @@ try {
     $housekeeping=new \Tivoli\Service\HousekeepingService(access_service());
     if(!$bookingId&&$section==='board'&&!($form==='checkin'&&$roomId))$preparation=$housekeeping->roomSummaries($actor,$view['rooms']);
     if($bookingId&&$view['booking']['status']==='checked_out')$stayPreparation=$housekeeping->preparationForStay($actor,$bookingId);
-    if($section==='departures')$departureCases=$service->departureCases($actor);
+    if ($section==='departures') {
+        $departureCases=$service->departureCases($actor);
+        if ($canAuthorizeDeparture) $pendingDepartures=$service->pendingDepartureIncidentals($actor);
+    }
     if($canAuthorizeDeparture&&in_array($form,['review_departure','departure_followup'],true)){
         $incidentAssignees=$service->repo->run('SELECT u.id,u.name FROM users u JOIN security_accounts a ON a.user_id=u.id WHERE a.active=1 ORDER BY u.name,u.id')->fetchAll();
     }
