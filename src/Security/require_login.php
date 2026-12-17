@@ -20,7 +20,7 @@ try {
         'ai-coo.php'=>'reports.view',
         'occupancy.php'=>(($_GET['section']??null)==='housekeeping'?null:'bookings.manage'),'guest-id.php','handover.php'=>'bookings.manage','dashboard.php'=>'dashboard.view','bookings.php','checkin.php','checkout.php'=>'bookings.manage',
         'rooms.php','fault-attachment.php'=>'rooms.manage','extras.php'=>'extras.manage','stock.php'=>'stock.manage',
-        'extra_sales.php'=>'sales.view','reports.php','owner_reports.php'=>'reports.view','payments.php'=>'payments.view',
+        'extra_sales.php'=>'sales.view','reports.php','owner_reports.php','revenue-assurance.php'=>'reports.view','payments.php'=>'payments.view',
         'staff-chat.php','reminders.php','owner-exceptions.php','financial-corrections.php','payroll.php','weekly-audits.php','housekeeping.php','stock-counts.php','stock-issues.php','purchases.php','finance.php','finance-evidence.php'=>null,'expenses.php'=>null,'admin_recovery.php'=>'recovery.manage',
         'audit.php'=>'audit.view','users.php'=>null,'staff.php'=>null,'hr-settings.php','cleaning-settings.php'=>'hr.settings','hr-document.php'=>'hr.documents',
         default=>throw new RuntimeException('Unknown protected endpoint.')

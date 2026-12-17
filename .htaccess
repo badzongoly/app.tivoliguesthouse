@@ -3,7 +3,7 @@ Options -Indexes
 RewriteEngine On
 RewriteRule ^$ public/index.php [END]
 RewriteRule ^api/v1/daily-summary(?:\.php)?$ public/api/v1/daily-summary.php [END]
-RewriteRule ^((?:index|admin_recovery|bookings|checkin|checkout|dashboard|expenses|finance|purchases|handover|stock-counts|stock-issues|housekeeping|weekly-audits|ai-coo|owner-exceptions|reminders|staff-chat|notification-status|payroll|financial-corrections|finance-evidence|extra_sales|extras|payments|reports|owner_reports|rooms|stock|users|audit|staff|hr-settings|cleaning-settings|hr-document|occupancy|guest-id|fault-attachment)\.php)$ public/$1 [END]
+RewriteRule ^((?:index|admin_recovery|bookings|checkin|checkout|dashboard|expenses|finance|purchases|handover|stock-counts|stock-issues|housekeeping|weekly-audits|ai-coo|revenue-assurance|owner-exceptions|reminders|staff-chat|notification-status|payroll|financial-corrections|finance-evidence|extra_sales|extras|payments|reports|owner_reports|rooms|stock|users|audit|staff|hr-settings|cleaning-settings|hr-document|occupancy|guest-id|fault-attachment)\.php)$ public/$1 [END]
 RewriteRule ^(auth/(?:login|logout|change-password|forgot-password|reset-password)\.php)$ public/$1 [END]
 RewriteRule ^(assets/.*)$ public/$1 [END]
 RewriteRule ^img/Tivoli\.png$ public/assets/images/Tivoli.png [END]

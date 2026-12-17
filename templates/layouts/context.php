@@ -19,6 +19,7 @@ function workspace_context(array $actor): array {
         'extra_sales.php'=>['Extras & Stock','Review sales of products and services.'],
         'stock.php'=>['Stock','Keep supplies ready for the next stay.'],
         'reminders.php'=>['Reminders & Delivery','Your source-linked work and delivery preferences.'],
+        'revenue-assurance.php'=>['Revenue Assurance','Review collections, evidence and unresolved cases.'],
         'ai-coo.php'=>['AI COO','Daily briefing, questions and exceptions.'],
         'owner-exceptions.php'=>['Owner Exceptions','Linked open work for the designated owner.'],
         'weekly-audits.php'=>['Weekly Audits & Follow-Ups','Original findings, named responsibility and verified completion.'],

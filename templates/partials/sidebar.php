@@ -18,6 +18,14 @@ if ($ownerHome && $canSeeExceptions && getenv('TIVOLI_AI_COO') !== '0') {
 }
 $groups['Overview'][]=['reminders.php','Reminders','dashboard.view|bookings.manage|reports.view|hr.self|hr.view|users.manage','audit'];
 if ($workspace['chatUnread'] !== null) $groups['Overview'][]=['staff-chat.php','Staff Chat',null,'chat'];
+try {
+    if (in_array('reports.view',$workspace['permissions'],true)
+        && (new \Tivoli\Assurance\ReportService(access_service()))->allowed((int)$user['id'])) {
+        $groups['Overview'][]=['revenue-assurance.php','Revenue Assurance','reports.view','report'];
+    }
+} catch (Throwable) {
+    // Hide the optional link on a source outage. Reception must remain usable.
+}
 if($canSeeExceptions)$groups['Overview'][]=['owner-exceptions.php','Owner Exceptions','reports.view','audit'];
 ?>
 <?php if ($workspace['chatUnread'] !== null || ($layoutPage ?? '') === 'staff-chat'): ?>
